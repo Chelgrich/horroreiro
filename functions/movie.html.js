@@ -1,7 +1,8 @@
 import {
   createMovieHtmlResponse,
+  createMovieSlugRedirect,
   fetchMovieBySlugOrId,
-  getMovieCanonicalUrl
+  fetchMovieRedirectSlug
 } from './_seo-utils.js';
 import { fetchNoStoreAsset } from './_response-utils.js';
 
@@ -19,14 +20,11 @@ export async function onRequestGet(context) {
 
   try {
     movie = await fetchMovieBySlugOrId(env, { slug, id });
+    const currentSlug = movie?.slug || (!movie && await fetchMovieRedirectSlug(env, slug));
+    if (currentSlug) return createMovieSlugRedirect(request, currentSlug, { legacy: true });
   } catch (error) {
     console.error('Legacy movie SEO route failed:', error);
     return fetchNoStoreAsset(env, request, '/movie.html');
-  }
-
-  if (movie?.slug) {
-    const canonicalPath = new URL(getMovieCanonicalUrl(movie)).pathname;
-    return Response.redirect(new URL(canonicalPath, request.url).toString(), 301);
   }
 
   return createMovieHtmlResponse({

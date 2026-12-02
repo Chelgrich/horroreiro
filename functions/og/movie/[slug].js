@@ -1,5 +1,7 @@
 import {
+  createMovieSlugRedirect,
   fetchMovieBySlugOrId,
+  fetchMovieRedirectSlug,
   getMoviePosterSource,
   isPublicMoviePosterUrl
 } from '../../_seo-utils.js';
@@ -24,6 +26,10 @@ export async function onRequestGet(context) {
 
   try {
     const movie = await fetchMovieBySlugOrId(env, { slug });
+    if (!movie) {
+      const currentSlug = await fetchMovieRedirectSlug(env, slug);
+      if (currentSlug) return createMovieSlugRedirect(request, currentSlug, { image: true });
+    }
     const imageUrl = getMoviePosterSource(movie);
 
     if (!isPublicMoviePosterUrl(imageUrl, env)) {

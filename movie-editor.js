@@ -746,7 +746,6 @@ export function createMovieEditorController(context = {}) {
     existingMovie,
     classificationDraft,
     finalPosterUrl,
-    editingMovieId,
     buildUniqueMovieSlug,
     includeRuntimeMinutes = true,
     includeTmdbUrl = true
@@ -801,7 +800,7 @@ export function createMovieEditorController(context = {}) {
     );
 
     if (shouldRegenerateSlug) {
-      const nextSlug = await buildUniqueMovieSlug(draft.title, currentYearValue, editingMovieId);
+      const nextSlug = await buildUniqueMovieSlug(draft.title, currentYearValue, existingMovie.slug);
 
       if (nextSlug !== (existingMovie.slug ?? null)) {
         changedFields.slug = nextSlug;
@@ -1185,7 +1184,7 @@ export function createMovieEditorController(context = {}) {
       if (updatedMovie) {
         const nextMoviePageUrl = buildMoviePageUrl(updatedMovie);
 
-        if (shouldReplaceMoviePageUrl) {
+        if (shouldReplaceMoviePageUrl || updatedMovie.slug !== existingMovie?.slug) {
           replaceMoviePageUrl(nextMoviePageUrl);
         }
 
@@ -1406,7 +1405,6 @@ export function createMovieEditorController(context = {}) {
       existingMovie,
       classificationDraft,
       finalPosterUrl,
-      editingMovieId: movieId,
       buildUniqueMovieSlug,
       includeRuntimeMinutes,
       includeTmdbUrl

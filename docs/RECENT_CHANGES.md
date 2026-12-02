@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-02 — Redirect former movie URLs
+
+- Reserve each movie URL in Supabase when it is first used. Old movie and preview image addresses return a permanent redirect to the current URL. The editor updates the open detail URL after saving a slug change.
+- Correct movie URL years from the card's `year` field. Keep the existing title part and use a numeric suffix where the desired URL is already occupied.
+
 ## 2026-12-02 — Preserve editor order for countries and genres
 
 - The editor saves reordered country and genre lists even when their values match the previous list. Countries store their position in Supabase, and the catalog, detail page and editor show the same order. Historical country lists start in their previous alphabetical detail-page order.

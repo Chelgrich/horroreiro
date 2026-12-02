@@ -381,6 +381,25 @@ try {
   await fetchMovieBySlugOrId(cacheEnv, { slug: 'oldest-movie' });
   assert(movieReads === readsBeforeEvictionCheck + 1, 'SEO cache must evict old entries at its size limit');
 
+  let finalSlug = 'renamed-movie';
+  globalThis.fetch = async url => new URL(url).pathname.endsWith('/movie_slug_history')
+    ? Response.json(new URL(url).searchParams.get('slug') === 'eq.old-movie' ? [{ movies: { slug: finalSlug } }] : [])
+    : Response.json([]);
+  for (const [path, destination, method] of [
+    ['/movie/old-movie?utm_source=share', '/movie/renamed-movie?utm_source=share', 'GET'],
+    ['/movie/old-movie', '/movie/renamed-movie', 'HEAD'],
+    ['/movie.html?slug=old-movie&utm_source=share', '/movie/renamed-movie?utm_source=share', 'GET'],
+    ['/og/movie/old-movie.jpg?v=2', '/og/movie/renamed-movie.jpg?v=2', 'GET']
+  ]) {
+    const response = await cachedRuntime.handleRequest(new Request(`http://portable.test${path}`, { method }));
+    assert(response.status === 301 && response.headers.get('location') === `http://portable.test${destination}`, `${method} ${path} must redirect to the current URL`);
+  }
+  finalSlug = 'renamed-again';
+  const renamedAgain = await cachedRuntime.handleRequest(new Request('http://portable.test/movie/old-movie'));
+  assert(renamedAgain.headers.get('location') === 'http://portable.test/movie/renamed-again', 'Historic URLs must skip intermediate slugs');
+  assert((await cachedRuntime.handleRequest(new Request('http://portable.test/movie/unknown-movie'))).status === 404,
+    'Only historical slugs should redirect');
+
   globalThis.fetch = async url => new URL(url).searchParams.get('select').includes('movie_companies')
     ? Response.json({ code: 'PGRST200' }, { status: 400 })
     : Response.json([{ id: 'legacy-id', slug: 'legacy-movie', title: 'Legacy movie' }]);

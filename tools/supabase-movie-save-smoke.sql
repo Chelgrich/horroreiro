@@ -39,6 +39,13 @@ begin
         'countries',jsonb_build_array(country_b,country_a,country_b),
         'posters',jsonb_build_array('https://fixture.invalid/gallery'),'similar',jsonb_build_array(similar_id)),true);
     assert result->>'id'=movie_id_value::text, 'Create returned wrong ID';
+    perform public.horroreiro_save_movie(movie_id_value, jsonb_build_object('slug',movie_id_value::text||'-renamed'), '{}', false);
+    assert (select count(*)=2 from public.movie_slug_history where movie_id=movie_id_value), 'Movie URL history lost the previous slug';
+    begin
+      perform public.horroreiro_save_movie(similar_id, jsonb_build_object('slug',movie_id_value::text), '{}', false);
+      raise exception 'Another movie reused a historical slug';
+    exception when unique_violation then null;
+    end;
     assert (select count(*)=1 from public.movie_people where movie_id=movie_id_value), 'Director trigger not in save';
     assert (select count(*)=1 from public.movie_companies where movie_id=movie_id_value), 'Company link missing';
     assert (select count(*)=2 from public.movie_manual_similar where movie_id=movie_id_value or similar_movie_id=movie_id_value), 'Similar links not reciprocal';

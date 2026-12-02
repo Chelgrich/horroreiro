@@ -1,6 +1,8 @@
 import {
   createMovieHtmlResponse,
-  fetchMovieBySlugOrId
+  createMovieSlugRedirect,
+  fetchMovieBySlugOrId,
+  fetchMovieRedirectSlug
 } from '../_seo-utils.js';
 import { fetchNoStoreAsset } from '../_response-utils.js';
 
@@ -19,6 +21,10 @@ export async function onRequestGet(context) {
 
   try {
     const movie = await fetchMovieBySlugOrId(env, { slug });
+    if (!movie) {
+      const currentSlug = await fetchMovieRedirectSlug(env, slug);
+      if (currentSlug) return createMovieSlugRedirect(request, currentSlug);
+    }
 
     return createMovieHtmlResponse({
       env,

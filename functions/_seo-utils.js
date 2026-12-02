@@ -182,6 +182,19 @@ function getMovieCanonicalUrl(movie) {
   return `${SITE_ORIGIN}${getMoviePagePath(movie)}`;
 }
 
+function createMovieSlugRedirect(request, slug, { image = false, legacy = false } = {}) {
+  const url = new URL(request.url);
+  url.pathname = image ? `/og/movie/${encodeURIComponent(slug)}.jpg` : getMoviePagePath({ slug });
+  if (legacy) {
+    url.searchParams.delete('id');
+    url.searchParams.delete('slug');
+  }
+  return new Response(null, {
+    status: 301,
+    headers: { Location: url.href, 'Cache-Control': 'no-store' }
+  });
+}
+
 function getMoviePosterSource(movie) {
   return getPublicOptionalValue(movie?.poster_url) || getPublicOptionalValue(movie?.movie_poster_images?.[0]?.image_url);
 }
@@ -627,6 +640,19 @@ async function fetchMovieBySlugOrId(env, { slug = '', id = '' } = {}) {
     }));
 }
 
+async function fetchMovieRedirectSlug(env, slug) {
+  const normalizedSlug = normalizeText(slug);
+  if (!normalizedSlug) return null;
+
+  const rows = await fetchSupabaseRows(env, 'movie_slug_history', {
+    select: 'movies(slug)',
+    slug: `eq.${normalizedSlug}`,
+    limit: '1'
+  }, { signal: AbortSignal.timeout(6500) });
+  const currentSlug = rows[0]?.movies?.slug;
+  return currentSlug && currentSlug !== normalizedSlug ? currentSlug : null;
+}
+
 function fetchCachedSeoRow(env, tableName, params, loadRows = () =>
   fetchSupabaseRows(env, tableName, params, { signal: AbortSignal.timeout(6500) })
 ) {
@@ -700,11 +726,13 @@ export {
   SITE_ORIGIN,
   applyPageSeoToHtml,
   createMovieHtmlResponse,
+  createMovieSlugRedirect,
   createSitemapXml,
   createSocialPreviewResponse,
   escapeHtml,
   fetchCachedSeoRow,
   fetchMovieBySlugOrId,
+  fetchMovieRedirectSlug,
   getMovieCanonicalUrl,
   getMoviePagePath,
   getMoviePosterSource,
