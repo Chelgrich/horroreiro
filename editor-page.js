@@ -1,7 +1,28 @@
 const EDITOR_CENTER_PREVIEW_LIMIT = 12;
 const EDITOR_CENTER_SUMMARY_EXCLUDED_ISSUE_KEYS = new Set();
+const TOTP_ISSUER = 'Horroreiro';
 
-export function bindEditorMfa({ mfa, captureAuthSession, canManageMfa, withAuthRequestTimeout }) {
+export function createEditorTotpQr(totp, createQr) {
+  const uri = new URL(totp.uri);
+  const secret = uri.searchParams.get('secret');
+  if (uri.protocol !== 'otpauth:' || uri.hostname !== 'totp' || secret !== totp.secret || !/^[A-Z2-7]+$/.test(secret)) {
+    throw new Error('Invalid TOTP provisioning URI');
+  }
+  // Keep the credential and non-default TOTP settings while shortening the display label.
+  uri.searchParams.delete('secret');
+  uri.searchParams.set('issuer', TOTP_ISSUER);
+  for (const [name, value] of [['algorithm', 'SHA1'], ['digits', '6'], ['period', '30']]) {
+    if (uri.searchParams.get(name)?.toUpperCase() === value) uri.searchParams.delete(name);
+  }
+  const qr = createQr(0, 'M');
+  qr.addData(`otpauth://totp/${TOTP_ISSUER}:Admin?secret=`);
+  qr.addData(secret, 'Alphanumeric');
+  qr.addData(`&${uri.searchParams}`);
+  qr.make();
+  return `data:image/svg+xml,${encodeURIComponent(qr.createSvgTag({ scalable: true }))}`;
+}
+
+export function bindEditorMfa({ mfa, captureAuthSession, canManageMfa, withAuthRequestTimeout, loadQrEncoder }) {
   const panel = document.getElementById('editorMfa');
   if (!panel) return () => {};
   const byId = id => document.getElementById(id);
@@ -46,12 +67,23 @@ export function bindEditorMfa({ mfa, captureAuthSession, canManageMfa, withAuthR
       if (scope !== current || !current.isCurrent()) return;
       let factor = totp.find(item => item.status === 'verified');
       if (!factor) {
-        factor = await getResult(mfa.enroll({ factorType: 'totp', issuer: 'Хоррорейро' }));
+        factor = await getResult(mfa.enroll({
+          factorType: 'totp',
+          issuer: TOTP_ISSUER,
+          friendlyName: `${TOTP_ISSUER} ${crypto.randomUUID().slice(0, 8)}`
+        }));
         if (scope !== current || !current.isCurrent()) return;
         if (!factor.totp?.secret) throw new Error('Missing TOTP enrollment');
         secret.textContent = factor.totp.secret;
-        const image = factor.totp.qr_code || '';
-        if (image.startsWith('data:image/svg+xml;')) {
+        let image = factor.totp.qr_code || '';
+        try {
+          const { default: createQr } = await loadQrEncoder();
+          image = createEditorTotpQr(factor.totp, createQr);
+        } catch {
+          // Keep the QR supplied by Auth available if the local encoder fails to load.
+        }
+        if (scope !== current || !current.isCurrent()) return;
+        if (/^data:image\/svg\+xml[;,]/.test(image)) {
           qr.src = image;
           qr.hidden = false;
         }

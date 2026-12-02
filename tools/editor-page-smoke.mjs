@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { bindEditorMfa, createEditorPageController } from '../editor-page.js';
+import { bindEditorMfa, createEditorPageController, createEditorTotpQr } from '../editor-page.js';
+import createQr from '../assets/vendor/qrcode-generator-2.0.4.js';
 
 globalThis.document = { title: '' };
 
@@ -75,24 +76,39 @@ globalThis.document = { getElementById: element };
 globalThis.window = element('window');
 let allowed = true;
 const calls = [];
+const testSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+const testUri = `otpauth://totp/Horroreiro:editor@example.invalid?secret=${testSecret}&issuer=Horroreiro&algorithm=SHA1&digits=6&period=30`;
+const qrParts = [];
+createEditorTotpQr({ uri: testUri.replace('period=30', 'period=45'), secret: testSecret }, () => ({
+  addData: part => qrParts.push(part), make() {}, createSvgTag: () => '<svg/>'
+}));
+assert.equal(qrParts.join(''), `otpauth://totp/Horroreiro:Admin?secret=${testSecret}&issuer=Horroreiro&period=45`);
 const sync = bindEditorMfa({
   mfa: {
     listFactors: async () => ({ data: { totp: [] } }),
-    enroll: async () => ({ data: { id: 'factor', totp: { secret: 'fixture-secret' } } }),
+    enroll: async ({ issuer, friendlyName }) => {
+      assert.equal(issuer, 'Horroreiro', 'The QR payload must use an ASCII issuer');
+      assert.match(friendlyName, /^Horroreiro [0-9a-f]{8}$/);
+      return { data: { id: 'factor', totp: { secret: testSecret, uri: testUri, qr_code: 'data:image/svg+xml;utf-8,fixture' } } };
+    },
     challengeAndVerify: async args => { calls.push(args); return { data: {} }; }
   },
   captureAuthSession: () => ({ isCurrent: () => allowed }),
   canManageMfa: () => allowed,
+  loadQrEncoder: async () => ({ default: createQr }),
   withAuthRequestTimeout: promise => promise
 });
 sync();
 assert.equal(element('editorMfa').hidden, false);
 await element('editorMfaStart').events.click();
-assert.equal(element('editorMfaSecret').textContent, 'fixture-secret');
+assert.equal(element('editorMfaSecret').textContent, testSecret);
+assert.equal(element('editorMfaQr').hidden, false);
+assert.match(element('editorMfaQr').src, /^data:image\/svg\+xml,%3Csvg/);
 element('editorMfaCode').value = '123456';
 await element('editorMfaForm').events.submit({ preventDefault() {} });
 assert.deepEqual(calls, [{ factorId: 'factor', code: '123456' }]);
 assert.equal(element('editorMfaSecret').textContent, '');
+assert.equal(element('editorMfaQr').src, undefined);
 await element('editorMfaStart').events.click();
 allowed = false;
 sync();

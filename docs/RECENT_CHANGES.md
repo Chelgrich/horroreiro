@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Make the administrator setup QR easier to scan
+
+- Generate the QR locally on demand from the existing TOTP key and settings. The compact QR omits the email and standard defaults, uses an ASCII issuer and has a white margin at widths up to 360 pixels. The Supabase image remains available as a fallback. Each enrollment has a distinct friendly name so an abandoned setup can be retried.
+
 ## 2026-12-02 — Prepare and enforce administrator MFA in stages
 
 - The editor center offers administrator TOTP enrollment and verification. It keeps setup material on the current editor page and clears it after verification, on page exit or on session replacement. Admin menus and protected service-role routes consult `public.is_admin()` with the active user's session.

@@ -4,6 +4,7 @@ export const clientJsAssets = [
   "boot-loader.js",
   "app-script-loader.js",
   supabaseBrowserSdk,
+  "assets/vendor/qrcode-generator-2.0.4.js",
   "shared-layout.js",
   "custom-select.js",
   "app-page-runtime.js",

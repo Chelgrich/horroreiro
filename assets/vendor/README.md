@@ -11,3 +11,11 @@ This pins the version that the former floating `@2` CDN URL returned during the 
 The app loads this file from its own origin before `app.js`. Its versioned filename
 is immutable; upgrades must use a new filename and update the loader, public asset
 allowlist, size inventory, headers and transport smoke checksum together.
+
+## MFA QR encoder
+
+`qrcode-generator-2.0.4.js` is the unmodified `dist/qrcode.mjs` from the npm
+package `qrcode-generator@2.0.4`, served only during editor MFA enrollment.
+
+- SHA-256: `ea91d7118a5395289170da848b7c6758b996163bfbccf312591ab65a4911b7c0`
+- License: MIT, see `qrcode-generator-LICENSE.txt`.

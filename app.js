@@ -1494,6 +1494,7 @@ async function loadEditorPageController() {
       .then(module => {
         const syncEditorMfa = module.bindEditorMfa({
           mfa: supabaseClient.auth.mfa,
+          loadQrEncoder: () => import(getLazyFeatureModuleUrl('assets/vendor/qrcode-generator-2.0.4.js')),
           captureAuthSession: () => getAuthSessionController().captureAuthSession(),
           canManageMfa: () => shouldUseAuthenticatedUi() && currentUserRole === 'admin',
           withAuthRequestTimeout
