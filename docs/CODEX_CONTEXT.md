@@ -354,8 +354,8 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Current performance priorities, in order:
 
-1. Use one SQL snapshot for the first 40 catalog rows and all catalog revisions. Validate the remainder against the same movie index revision.
-2. Reuse the versioned public catalog index across browser tabs. Keep viewer ratings and lists scoped to their session.
+1. Completed. Use one SQL snapshot for the first 40 catalog rows and all catalog revisions, then validate the remainder against the same index version.
+2. Completed. `catalog-return-cache.js` stores the compact public index in one origin-scoped Cache Storage entry. A new tab validates the revision before reuse. Viewer ratings and lists stay scoped to their session.
 3. Preload `app.js` and the Supabase SDK from the release hint in the document so they download alongside configuration and CSS. Preserve script execution order.
 4. Start editor recommendation diagnostics after the summary is visible or when opened. Measure the opportunity to aggregate diagnostics in SQL.
 

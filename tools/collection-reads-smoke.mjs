@@ -68,6 +68,8 @@ await retriedLinks;
 assert.equal(linkSandbox.catalogMovieLinksById.get('three').row.id, 'three');
 
 const requests = [];
+const sharedIndexWrites = [];
+let liveIndexRevision = 'verified';
 let failPage = null;
 let pausePage = null;
 const fixtures = {};
@@ -140,6 +142,8 @@ const sandbox = vm.createContext({
   throwIfSupabaseError(error) { if (error) throw error; },
   isMissingOptionalMovieColumnError: () => false,
   getMovieSelectByPurpose: () => 'id,title',
+  catalogReturnCacheTools: { writeSharedCatalogIndex: async (revision, movies) => sharedIndexWrites.push({ revision, movies }) },
+  readCatalogRevisions: async () => ({ movie_index: liveIndexRevision }),
   ensurePreferredPosterImagesForMovies: async () => {},
   rebuildCatalogMovieMeta() {}, markCatalogDataChanged() {}, rebuildCurrentUserWatchlistIndex() {},
   shouldUseAuthenticatedUi: () => Boolean(sandbox.currentUser),
@@ -154,7 +158,7 @@ const sandbox = vm.createContext({
 
 vm.runInContext(source.match(/const SUPABASE_ID_QUERY_CHUNK_SIZE = \d+;/)[0], sandbox);
 
-const names = ['fetchAllSupabaseRows', 'runMovieSelectWithOptionalColumns', 'fetchMovies', 'orderMovieTaxonomy',
+const names = ['fetchAllSupabaseRows', 'runMovieSelectWithOptionalColumns', 'applyCatalogMovieIndex', 'fetchMovies', 'orderMovieTaxonomy',
   'createRatingStatsRequest', 'fetchMovieRatingStats', 'fetchMovieRatingStatsForMovie', 'fetchCurrentUserRatings',
   'fetchMovieWatchlist', 'fetchCatalogReviewSummary', 'getUniqueMovieIdsFromRows',
   'fetchCatalogProfileActivityMovieIds', 'fetchMoviesByIdsWithSelect', 'fetchSupabaseIdBatches', 'fetchLetterboxdImportMatchMovies'];
@@ -177,6 +181,13 @@ assert.equal(sandbox.allMovies.length, 2501, 'Full catalog must be complete');
 assert.deepEqual(requests.at(-1).embeddedOrders, [
   ['movie_genres', 'position'], ['movie_countries', 'position'], ['movie_countries', 'country_id']
 ]);
+await sandbox.fetchMovies({ indexRevision: 'verified' });
+assert.equal(sharedIndexWrites.length, 1);
+assert.equal(sharedIndexWrites[0].revision, 'verified');
+assert.equal(sharedIndexWrites[0].movies.length, 2501);
+liveIndexRevision = 'changed';
+await sandbox.fetchMovies({ indexRevision: 'verified' });
+assert.equal(sharedIndexWrites.length, 1, 'A full read spanning different revisions must not enter the shared cache');
 assert.equal((await sandbox.fetchLetterboxdImportMatchMovies()).length, 2501, 'Import match index must be complete');
 fixtures.movie_rating_stats = makeRows(2501);
 await sandbox.fetchMovieRatingStats('confirmed');

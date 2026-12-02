@@ -10676,6 +10676,14 @@ async function fetchCatalogIndexWithFirstPage(createQuery, indexRevision, onFirs
   return { data, error: null };
 }
 
+function applyCatalogMovieIndex(movies, revision) {
+  allMovies = movies;
+  catalogMovieIndexRevision = revision;
+  rebuildCatalogMovieMeta();
+  moviesLoadedSuccessfully = true;
+  markCatalogDataChanged();
+}
+
 async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = 'catalog', indexRevision = null, onFirstPage = null, firstPage = null } = {}) {
   const select = getMovieSelectByPurpose(purpose);
   const createQuery = (selectQuery, newestFirst = false) => {
@@ -10714,11 +10722,20 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
     return false;
   }
 
-  allMovies = data || [];
-  catalogMovieIndexRevision = indexRevision;
-  rebuildCatalogMovieMeta();
-  moviesLoadedSuccessfully = true;
-  markCatalogDataChanged();
+  const movies = data || [];
+  applyCatalogMovieIndex(movies, indexRevision);
+  if (indexRevision && purpose === 'catalog' && catalogReturnCacheTools) {
+    if (splitResult?.data && (firstPage || splitResult.data.length >= CATALOG_PAGE_SIZE)) {
+      await catalogReturnCacheTools.writeSharedCatalogIndex(indexRevision, movies);
+    } else {
+      // Only publish full reads whose version remained stable across the query.
+      void readCatalogRevisions().then(revisions => {
+        if (revisions?.movie_index === indexRevision) {
+          return catalogReturnCacheTools.writeSharedCatalogIndex(indexRevision, movies);
+        }
+      });
+    }
+  }
   return true;
 }
 
@@ -11416,6 +11433,7 @@ async function reloadCatalogData({
   loadDeferredUserState = true,
   allowRevisionReuse = false,
   catalogRevisionsRequest = null,
+  useSharedMovieIndex = false,
   deferRatingStats = false,
   deferReviewSummary = false,
   onFirstPage = null
@@ -11433,14 +11451,22 @@ async function reloadCatalogData({
     renderMoviesSkeleton(getCatalogSkeletonCardsCount());
   }
 
-  const firstPageSnapshot = onFirstPage ? await readCatalogFirstPage() : null;
+  const sharedIndex = useSharedMovieIndex ? await catalogReturnCacheTools.readSharedCatalogIndex() : null;
+  if (sharedIndex) catalogRevisionsRequest ??= readCatalogRevisions();
+  const sharedMovies = sharedIndex && (await catalogRevisionsRequest)?.movie_index === sharedIndex.revision
+    ? sharedIndex.movies : null;
+  const firstPageSnapshot = onFirstPage && !sharedMovies ? await readCatalogFirstPage() : null;
   // The combined response captures the rows and all versions in one SQL snapshot.
   const revisions = firstPageSnapshot ?? await (catalogRevisionsRequest ?? readCatalogRevisions(allowRevisionReuse ? catalogMovieIndexRevision : null));
+  if (sharedMovies) {
+    catalogMovieLinksById = new Map();
+    applyCatalogMovieIndex(sharedMovies, revisions.movie_index);
+  }
   const canReuse = (revision, saved) => allowRevisionReuse && Boolean(revision) && revision === saved;
   const reuseRatings = canReuse(revisions?.ratings, catalogRatingSummaryRevision);
   const reuseReviews = canReuse(revisions?.reviews, catalogReviewSummaryRevision);
   const [updatedMovieIds] = await Promise.all([
-    revalidateCatalogMovieIndex(revisions, {
+    sharedMovies ? null : revalidateCatalogMovieIndex(revisions, {
       allowRevisionReuse,
       onFirstPage,
       firstPage: firstPageSnapshot?.movies,
@@ -15866,6 +15892,8 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     awaitUserState: shouldAwaitInitialUserCatalogState,
     loadDeferredUserState: false,
     catalogRevisionsRequest,
+    useSharedMovieIndex: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom &&
+      performance.getEntriesByType('navigation')[0]?.type !== 'reload',
     deferRatingStats,
     deferReviewSummary,
     onFirstPage: canShowFirstPage ? renderInitialCatalogPage : null

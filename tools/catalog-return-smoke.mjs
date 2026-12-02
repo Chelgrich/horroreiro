@@ -15,6 +15,20 @@ function functionSource(name) {
 
 const firstPage = Array.from({ length: 40 }, (_, index) => ({ id: index + 1 }));
 const lastPage = [{ id: 41 }];
+const sharedMovies = [{ id: 'public-movie', title: 'Cached movie' }];
+let cachedResponse;
+globalThis.caches = {
+  match: async () => cachedResponse?.clone(),
+  open: async () => ({ put: async (_key, response) => { cachedResponse = response; } })
+};
+await cache.writeSharedCatalogIndex('shared', sharedMovies);
+const cachedIndex = await cache.readSharedCatalogIndex();
+assert.equal(cachedIndex.revision, 'shared');
+assert.deepEqual(cachedIndex.movies, sharedMovies);
+cachedResponse = new Response('broken');
+assert.equal(await cache.readSharedCatalogIndex(), null, 'A broken index must behave as a cache miss');
+delete globalThis.caches;
+
 const ranges = [];
 const firstPageStates = [];
 let resolveRemainder;
@@ -97,6 +111,7 @@ const initialLoadSandbox = vm.createContext({
     revisionEvents.push(Object.entries(params.catalog_revision_check));
   },
   loadCatalogPageMovieLinks: () => { linkReads += 1; },
+  catalogReturnCacheTools: { readSharedCatalogIndex: async () => cachedIndex },
   supabaseClient: { rpc(name, args, options) {
     if (name === 'get_catalog_first_page') {
       assert.equal(options.get, true);
@@ -146,7 +161,7 @@ const initialLoadSandbox = vm.createContext({
   shouldAwaitUserStateForCatalogLoad: () => false, shouldUseAuthenticatedUi: () => false,
   fetchCatalogUserState: async () => {}, refreshDynamicFilterOptions() {}, persistCatalogSessionSnapshot() {}
 });
-for (const name of ['readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks']) {
+for (const name of ['applyCatalogMovieIndex', 'readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks']) {
   vm.runInContext(functionSource(name), initialLoadSandbox);
 }
 initialLoadSandbox.scheduleCatalogPageMovieLinks();
@@ -240,6 +255,26 @@ assert.equal(combinedLoad.revisions.ratings, 'rating-3');
 firstPageResponse = null;
 await initialLoadSandbox.reloadCatalogData({ onFirstPage() {}, deferRatingStats: true, deferReviewSummary: true });
 assert.equal(revisionReads.length, firstPageReadCount + 1, 'An unavailable combined RPC uses the regular revision check');
+
+revisionResponse = { data: { movie_index: cachedIndex.revision, ratings: 'rating-4', reviews: 'review-4' } };
+const sharedLoadOptions = {
+  useSharedMovieIndex: true, onFirstPage: rows => firstPageStates.push(rows), deferRatingStats: true, deferReviewSummary: true
+};
+const readsBeforeShared = movieReads.length;
+revisionReads.length = 0;
+firstPageResponse = { movie_index: 'newer', movies: firstPage };
+const sharedLoad = await initialLoadSandbox.reloadCatalogData(sharedLoadOptions);
+assert.equal(revisionReads.length, 1);
+assert.equal(movieReads.length, readsBeforeShared, 'A verified shared index skips both movie queries');
+assert.equal(initialLoadSandbox.allMovies, cachedIndex.movies);
+assert.equal(sharedLoad.revisions.ratings, 'rating-4');
+
+revisionResponse.data.movie_index = 'newer';
+await initialLoadSandbox.reloadCatalogData(sharedLoadOptions);
+assert.equal(movieReads.at(-1), 'newer', 'A mismatched shared index follows the normal startup path');
+revisionResponse = { error: new Error('Revision unavailable') };
+await initialLoadSandbox.reloadCatalogData(sharedLoadOptions);
+assert.equal(movieReads.length, readsBeforeShared + 2, 'An unverified shared index is not used');
 
 const linkCacheSandbox = vm.createContext({
   allMovies: [{ id: 'linked' }, { id: 'empty' }, { id: 'failed' }, { id: 'pending' }],

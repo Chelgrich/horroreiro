@@ -28,6 +28,31 @@ function notifyError(onError, error) {
   }
 }
 
+const sharedIndexCacheName = 'horroreiro-public-catalog';
+const sharedIndexKey = '/catalog-index';
+const sharedIndexVersion = 1;
+
+export async function readSharedCatalogIndex() {
+  try {
+    const response = await globalThis.caches?.match(sharedIndexKey, { cacheName: sharedIndexCacheName });
+    const index = await response?.json();
+    return index?.version === sharedIndexVersion && typeof index.revision === 'string' && index.revision &&
+      Array.isArray(index.movies) && index.movies.every(movie => typeof movie?.id === 'string' && movie.id)
+      ? index : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSharedCatalogIndex(revision, movies) {
+  try {
+    const cache = await globalThis.caches?.open(sharedIndexCacheName);
+    await cache?.put(sharedIndexKey, new Response(JSON.stringify({ version: sharedIndexVersion, revision, movies })));
+  } catch {
+    // The catalog can load normally when browser storage is unavailable or full.
+  }
+}
+
 export function markCatalogFastReturnPending({
   storage = globalThis.sessionStorage,
   key,

@@ -55,7 +55,7 @@ Poster gallery display reads use `MOVIE_POSTER_IMAGE_DISPLAY_SELECT` (`movie_id`
 
 Client movie select profiles:
 
-- `MOVIE_CATALOG_LIST_SELECT`: whole catalog and movie picker rows. Keeps the search and filter fields, and orders the embedded genres without selecting their position.
+- `MOVIE_CATALOG_LIST_SELECT`: whole catalog and movie picker rows. Keeps the search and filter fields, and orders the embedded genres without selecting their position. This public projection is shared across tabs after a revision check. Bump `sharedIndexVersion` in `catalog-return-cache.js` when changing the stored row format.
 - `MOVIE_CATALOG_LINKS_SELECT`: movie ID and four external resource URLs for the rendered catalog page.
 - `MOVIE_CATALOG_SELECT`: the catalog list fields plus external URLs for secondary cards and single-movie updates.
 - `catalog_movie_index_revision`: one UUID and up to 32 pairs of prior UUID and edited movie ID. Statement triggers advance it transactionally on changes to `movies`, `genres`, `movie_genres`, `countries`, `movie_countries`, and `movie_poster_images`. Changes confined to one existing movie retain a history entry. Movie inserts, deletes, shared taxonomy edits and multi-movie statements clear the history. Browser roles can read revision metadata and have no write privileges. Apply `tools/catalog-movie-changes.sql` after the index and activity revisions.

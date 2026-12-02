@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Share the verified movie index across tabs
+
+- Store a single compact public movie index in browser Cache Storage. A new catalog tab uses it after checking the current index revision. On a miss, the existing first-page and full-index reads remain available. Full index reads are published only after the revision is confirmed. Viewer state, rating and review summaries, external link batches, and DOM snapshots use their existing paths.
+
 ## 2026-12-02 — Return the first catalog page with its revision
 
 - The default cold catalog uses a single RPC for the first 40 cards and the movie, rating, and review revisions. The rest of the catalog retains the post-read revision check before it becomes a reusable snapshot. Failed or unavailable RPCs use the existing startup reads.
