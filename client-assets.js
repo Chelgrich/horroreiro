@@ -1,5 +1,5 @@
 // Explicit publish inventory shared by both hosts and verification tools.
-const supabaseBrowserSdk = 'assets/vendor/supabase-2.119.0.js';
+export const supabaseBrowserSdk = 'assets/vendor/supabase-2.119.0.js';
 export const clientJsAssets = [
   "boot-loader.js",
   "app-script-loader.js",

@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { supabaseBrowserSdk } from '../client-assets.js';
 
 const runtime = createPortableRuntime({
   env: {
@@ -58,7 +59,7 @@ for (const path of ['/?preview_check=smoke', '/index.html']) {
   const html = await response.text();
   assert(response.status === 200 && response.headers.get('vary') === 'User-Agent', `${path}: expected a crawler-specific response`);
   assert(html.includes('<link rel="canonical" href="https://horroreiro.ru/">')
-    && !html.includes('<script'), `${path}: expected canonical catalog preview metadata without scripts`);
+    && !html.includes('<script') && !html.includes('<link rel="preload"'), `${path}: expected canonical catalog preview metadata without scripts or preloads`);
   for (const property of ['og:title', 'og:description', 'og:image']) {
     const meta = html.match(new RegExp(`<meta property="${property}" [^>]*>`))?.[0];
     assert(meta && catalogHtml.includes(meta), `${path}: ${property} differs from the catalog shell`);
@@ -76,6 +77,15 @@ await expectText('/distributors', 'id="companyAdminPage"', 'distributors route')
 await expectText('/russian-distributors', 'id="companyAdminPage"', 'russian distributors route');
 await expectText('/company.html', 'id="companyPage"', 'company shell route');
 await expectText('/', '<meta name="app-build-version" content="portable-smoke">', 'early stylesheet build hint');
+
+const scriptPreloads = html => Array.from(html.matchAll(/<link rel="preload" as="script" href="([^"]+)">/g), match => match[1]);
+const startupScripts = scriptPreloads(catalogHtml);
+assert(startupScripts.length === 2 && startupScripts[0] === `/${supabaseBrowserSdk}` &&
+    startupScripts[1] === '/app-assets/portable-smoke?file=app.js',
+  'Hosted HTML must emit both preloads with the current app build');
+assert(startupScripts.every(path => catalogHtml.indexOf(path) < catalogHtml.indexOf('/boot-loader.js')), 'Preloads must precede boot');
+const localCatalog = await runtime.handleRequest(new Request('http://localhost/'));
+assert(scriptPreloads(await localCatalog.text()).length === 0, 'Local shell must use the loader’s local asset URLs');
 
 const envResponse = await fetchPortable('/env');
 const envText = await envResponse.text();

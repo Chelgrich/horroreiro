@@ -90,7 +90,7 @@ Page HTML is static shell plus shared scripts:
   - is the default warm-return mechanism for future non-catalog/non-movie pages unless a page has a stronger custom warm-start reason.
 - `app-script-loader.js`
   - waits for `window.__ENV_READY__`;
-  - preloads the pinned Supabase SDK and the selected build of `app.js` in parallel using their execution URLs;
+  - reuses the parser-discovered script preloads emitted by `addAppBuildHint` with the HTML build hint. Missing or superseded execution URLs are preloaded by the loader;
   - loads `shared-layout.js`;
   - mounts shared header, auth modal, display-name modal, footer;
   - loads `custom-select.js` upfront only for the catalog page;
@@ -356,7 +356,7 @@ Current performance priorities, in order:
 
 1. Completed. Use one SQL snapshot for the first 40 catalog rows and all catalog revisions, then validate the remainder against the same index version.
 2. Completed. `catalog-return-cache.js` stores the compact public index in one origin-scoped Cache Storage entry. A new tab validates the revision before reuse. Viewer ratings and lists stay scoped to their session.
-3. Preload `app.js` and the Supabase SDK from the release hint in the document so they download alongside configuration and CSS. Preserve script execution order.
+3. Completed. Preload `app.js` and the Supabase SDK from the release hint in the document so they download alongside configuration and CSS. The loader preserves script execution order.
 4. Start editor recommendation diagnostics after the summary is visible or when opened. Measure the opportunity to aggregate diagnostics in SQL.
 
 Earlier optimization work:

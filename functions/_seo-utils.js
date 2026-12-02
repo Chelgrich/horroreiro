@@ -579,8 +579,8 @@ function createHtmlResponse(html, assetResponse, { status = 200, cacheControl = 
 
 async function createMovieHtmlResponse({ env, request, movie, status = 200 }) {
   const assetResponse = await getMovieHtmlAsset(env, request);
-    const html = addAppBuildHint(await assetResponse.text(), env);
-  const requestUrl = new URL(request.url).toString();
+  const requestUrl = request.url;
+  const html = addAppBuildHint(await assetResponse.text(), env, requestUrl);
 
   if (!movie) {
     return createHtmlResponse(applyNotFoundSeoToHtml(html, requestUrl), assetResponse, {

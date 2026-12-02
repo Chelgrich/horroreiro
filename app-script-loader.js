@@ -25,11 +25,16 @@
   function preloadStartupScripts(buildVersion) {
     if (window.location.protocol === 'file:') return;
 
+    const preloadedScripts = new Set(Array.from(document.head.querySelectorAll('link[rel="preload"][as="script"]'),
+      link => link.getAttribute('href')));
     for (const src of [supabaseSdk, 'app.js']) {
+      const href = getVersionedScriptUrl(src, buildVersion);
+      if (preloadedScripts.has(href)) continue;
+
       const link = document.createElement('link');
       link.rel = 'preload';
       link.as = 'script';
-      link.href = getVersionedScriptUrl(src, buildVersion);
+      link.href = href;
       document.head.appendChild(link);
     }
   }

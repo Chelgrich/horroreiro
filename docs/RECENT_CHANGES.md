@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Start downloading the app and SDK in HTML
+
+- Hosted browser HTML emits script preloads for the immutable Supabase SDK and the current build of `app.js`. The existing loader consumes their exact URLs after env and CSS readiness, then executes the SDK before the app. A missing hint or different release reported by `/env` uses the loader's preload for the required URL.
+
 ## 2026-12-02 — Share the verified movie index across tabs
 
 - Store a single compact public movie index in browser Cache Storage. A new catalog tab uses it after checking the current index revision. On a miss, the existing first-page and full-index reads remain available. Full index reads are published only after the revision is confirmed. Viewer state, rating and review summaries, external link batches, and DOM snapshots use their existing paths.
