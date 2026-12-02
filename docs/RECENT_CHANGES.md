@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Restore the original catalog shimmer
+
+- Restored the softer, wider 1.6-second sweep for catalog skeletons after tracing the reported jump to a browser extension that reduces motion.
+
 ## 2026-12-02 — Keep the catalog skeleton highlight visible
 
 - The catalog uses a narrower highlight with a brighter center that stays within each placeholder as it sweeps from left to right. The same CSS applies to startup and interactive loading and respects reduced motion.

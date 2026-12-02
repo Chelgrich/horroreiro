@@ -897,15 +897,15 @@
   #movies :is(.movie-poster-skeleton:not(.is-hidden), .movie-text-skeleton, .movie-external-link-skeleton)::before{
     content: '';
     position: absolute;
-    inset: 0 75% 0 -25%;
-    background: linear-gradient(90deg, transparent, var(--overlay-white-12), transparent);
-    animation: catalog-skeleton-sweep 1.4s linear -0.2s infinite;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--overlay-white-09), transparent);
+    animation: catalog-skeleton-sweep 1.6s linear -0.55s infinite;
   }
 }
 
 @keyframes catalog-skeleton-sweep {
-  from { transform: translateX(0); }
-  to { transform: translateX(200%); }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
 }
 
 .movies-year-title{
