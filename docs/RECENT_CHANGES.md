@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-02 — Enforce administrator MFA in production
+
+- Applied `tools/admin-mfa-enable.sql` after verifying that the administrator had a confirmed TOTP factor and an active AAL2 session. Production `public.is_admin()` now requires both the admin role and AAL2 with a verified factor.
+- A read-only check on production confirmed that admin AAL1 cannot read the private recommendation table or run the notification-test RPC, a regular user with AAL2 has no admin access, and admin AAL2 retains access. The editor center and its protected diagnostics API loaded in the verified administrator's browser session after cutover.
+
 ## 2026-12-02 — Make the administrator setup QR easier to scan
 
 - Generate the QR locally on demand from the existing TOTP key and settings. The compact QR omits the email and standard defaults, uses an ASCII issuer and has a white margin at widths up to 360 pixels. The Supabase image remains available as a fallback. Each enrollment has a distinct friendly name so an abandoned setup can be retried.
