@@ -593,6 +593,8 @@ async function fetchMovieBySlugOrId(env, { slug = '', id = '' } = {}) {
 
   const params = {
     select: MOVIE_SELECT,
+    'movie_genres.order': 'position.asc',
+    'movie_countries.order': 'position.asc.nullslast,country_id.asc',
     limit: '1'
   };
 

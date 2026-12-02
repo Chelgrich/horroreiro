@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Preserve editor order for countries and genres
+
+- The editor saves reordered country and genre lists even when their values match the previous list. Countries store their position in Supabase, and the catalog, detail page and editor show the same order. Historical country lists start in their previous alphabetical detail-page order.
+
 ## 2026-12-02 — Restore the original catalog shimmer
 
 - Restored the softer, wider 1.6-second sweep for catalog skeletons after tracing the reported jump to a browser extension that reduces motion.

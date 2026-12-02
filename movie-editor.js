@@ -869,8 +869,6 @@ export function createMovieEditorController(context = {}) {
     return changedFields;
   }
 
-  const sortRuValues = values => [...values].sort((a, b) => a.localeCompare(b, 'ru'));
-
   function getMovieUpdateRelationState({
     draft,
     existingMovie,
@@ -883,11 +881,6 @@ export function createMovieEditorController(context = {}) {
     const existingCountryNames = (existingMovie?.movie_countries || [])
       .map(item => item?.countries?.name)
       .filter(Boolean);
-
-    const normalizedExistingGenres = sortRuValues(existingGenreNames);
-    const normalizedNewGenres = sortRuValues(draft?.genreNames || []);
-    const normalizedExistingCountries = sortRuValues(existingCountryNames);
-    const normalizedNewCountries = sortRuValues(draft?.countryNames || []);
 
     const existingLinkedDirectorNames = getMovieDirectorItems(existingMovie)
       .map(getDirectorDisplayName)
@@ -908,10 +901,8 @@ export function createMovieEditorController(context = {}) {
     const existingRussianDistribution = normalizeTextArrayField(existingMovie?.russian_distribution);
 
     return {
-      relationsChanged: (
-        !areStringArraysEqual(normalizedExistingGenres, normalizedNewGenres) ||
-        !areStringArraysEqual(normalizedExistingCountries, normalizedNewCountries)
-      ),
+      genresChanged: !areStringArraysEqual(existingGenreNames, draft?.genreNames || []),
+      countriesChanged: !areStringArraysEqual(existingCountryNames, draft?.countryNames || []),
       directorsChanged: (
         !areStringArraysEqual(existingDirectorNames, draft?.directorNames || []) ||
         shouldRefreshDirectorLinks
@@ -1370,7 +1361,8 @@ export function createMovieEditorController(context = {}) {
     }
 
     const {
-      relationsChanged,
+      genresChanged,
+      countriesChanged,
       directorsChanged,
       companiesChanged
     } = getMovieUpdateRelationState({
@@ -1421,7 +1413,7 @@ export function createMovieEditorController(context = {}) {
     });
     const updateSavePlan = getMovieUpdateSavePlan({
       changedFields,
-      relationsChanged,
+      relationsChanged: genresChanged || countriesChanged,
       directorsChanged,
       companiesChanged,
       manualSimilarChanged,
@@ -1431,7 +1423,8 @@ export function createMovieEditorController(context = {}) {
     if (updateSavePlan.hasAnyChanges) {
       if (directorsChanged) changedFields.director = draft.director || null;
       await withPendingRequestTimeout(saveMovieTransaction(movieId, changedFields, {
-        ...(relationsChanged ? { genres: draft.genreNames, countries: draft.countryNames } : {}),
+        ...(genresChanged ? { genres: draft.genreNames } : {}),
+        ...(countriesChanged ? { countries: draft.countryNames } : {}),
         ...(manualSimilarChanged ? { similar: manualSimilarMovieIds } : {}),
         ...(posterImagesChanged ? { posters: additionalPosterEntriesForSave.map(entry => entry.imageUrl) } : {})
       }), 15000, 'Movie update timed out. Reload to check the saved data.');

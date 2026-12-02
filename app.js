@@ -1054,7 +1054,7 @@ async function fetchMoviesByIdsWithSelect(movieIds = [], selectQuery = MOVIE_CAT
         .order('id', { ascending: true });
 
       if (String(currentSelectQuery || '').includes('movie_genres')) {
-        query = query.order('position', { foreignTable: 'movie_genres', ascending: true });
+        query = orderMovieTaxonomy(query);
       }
       return query;
     }),
@@ -10566,6 +10566,13 @@ function getMovieSelectByPurpose(purpose = 'catalog') {
   return MOVIE_CATALOG_LIST_SELECT;
 }
 
+function orderMovieTaxonomy(query) {
+  return query
+    .order('position', { foreignTable: 'movie_genres', ascending: true })
+    .order('position', { foreignTable: 'movie_countries', ascending: true, nullsFirst: false })
+    .order('country_id', { foreignTable: 'movie_countries', ascending: true });
+}
+
 const OPTIONAL_MOVIE_SELECT_COLUMNS = ['trailer_url', 'runtime_minutes', 'tmdb_url'];
 let movieRuntimeMinutesColumnAvailable = true;
 let movieTmdbUrlColumnAvailable = true;
@@ -10682,10 +10689,9 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
       query = query.order('release_year', order).order('release_month', order).order('sort_order', order);
     }
 
-    return query
+    return orderMovieTaxonomy(query
       .order('title', { ascending: true })
-      .order('id', { ascending: true })
-      .order('position', { foreignTable: 'movie_genres', ascending: true });
+      .order('id', { ascending: true }));
   };
   const splitResult = onFirstPage && await runMovieSelectWithOptionalColumns(
     selectQuery => fetchCatalogIndexWithFirstPage(() => createQuery(selectQuery, true), indexRevision, onFirstPage),
@@ -10758,8 +10764,7 @@ async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, pres
   if (allowRevisionReuse && indexRevision && previousRevision && previousRevision === revisions.previousMovieIndex &&
       changedMovieIds?.length && changedMovieIds.every(id => getCatalogMovieById(id))) {
     const { data, error } = await runMovieSelectWithOptionalColumns(
-      selectQuery => supabaseClient.from('movies').select(selectQuery).in('id', changedMovieIds)
-        .order('position', { foreignTable: 'movie_genres', ascending: true }),
+      selectQuery => orderMovieTaxonomy(supabaseClient.from('movies').select(selectQuery).in('id', changedMovieIds)),
       MOVIE_CATALOG_SELECT
     );
     const changedMovies = new Map((data || []).map(movie => [String(movie.id), movie]));
@@ -16709,11 +16714,10 @@ function getMoviePageRouteParams() {
 
 async function fetchMovieById(movieId, selectQuery = MOVIE_DETAIL_SELECT) {
   const { data, error } = await runMovieSelectWithOptionalColumns(
-    currentSelectQuery => supabaseClient
+    currentSelectQuery => orderMovieTaxonomy(supabaseClient
       .from('movies')
       .select(currentSelectQuery)
-      .eq('id', movieId)
-      .order('position', { foreignTable: 'movie_genres', ascending: true })
+      .eq('id', movieId))
       .single(),
     selectQuery
   );
@@ -16742,11 +16746,10 @@ async function fetchMovieByRouteParams(routeParams) {
 
   if (routeParams.slug) {
     const { data, error } = await runMovieSelectWithOptionalColumns(
-      selectQuery => supabaseClient
+      selectQuery => orderMovieTaxonomy(supabaseClient
         .from('movies')
         .select(selectQuery)
-        .eq('slug', routeParams.slug)
-        .order('position', { foreignTable: 'movie_genres', ascending: true })
+        .eq('slug', routeParams.slug))
         .maybeSingle(),
       MOVIE_DETAIL_SELECT
     );

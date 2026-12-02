@@ -129,7 +129,7 @@ const initialLoadSandbox = vm.createContext({
   shouldAwaitUserStateForCatalogLoad: () => false, shouldUseAuthenticatedUi: () => false,
   fetchCatalogUserState: async () => {}, refreshDynamicFilterOptions() {}, persistCatalogSessionSnapshot() {}
 });
-for (const name of ['readCatalogRevisions', 'revalidateCatalogMovieIndex', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks']) {
+for (const name of ['readCatalogRevisions', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks']) {
   vm.runInContext(functionSource(name), initialLoadSandbox);
 }
 initialLoadSandbox.scheduleCatalogPageMovieLinks();

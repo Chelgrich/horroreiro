@@ -10,6 +10,8 @@ declare
   before_state jsonb;
   after_state jsonb;
   table_name text;
+  country_a text := 'Atomic country A ' || movie_id_value::text;
+  country_b text := 'Atomic country B ' || movie_id_value::text;
 begin
   assert not has_function_privilege('anon','public.horroreiro_save_movie(uuid,jsonb,jsonb,boolean)','EXECUTE'), 'Anonymous RPC access';
   assert not (select prosecdef from pg_proc where oid='public.horroreiro_save_movie(uuid,jsonb,jsonb,boolean)'::regprocedure), 'RPC bypasses RLS';
@@ -34,12 +36,18 @@ begin
       'title','Atomic original','slug',movie_id_value::text,'director','Atomic director '||movie_id_value::text,
       'production',jsonb_build_array('Atomic company '||movie_id_value::text),'poster_url','https://fixture.invalid/primary'),
       jsonb_build_object('genres',jsonb_build_array('Atomic genre '||movie_id_value::text),
-        'countries',jsonb_build_array('Atomic country '||movie_id_value::text),
+        'countries',jsonb_build_array(country_b,country_a,country_b),
         'posters',jsonb_build_array('https://fixture.invalid/gallery'),'similar',jsonb_build_array(similar_id)),true);
     assert result->>'id'=movie_id_value::text, 'Create returned wrong ID';
     assert (select count(*)=1 from public.movie_people where movie_id=movie_id_value), 'Director trigger not in save';
     assert (select count(*)=1 from public.movie_companies where movie_id=movie_id_value), 'Company link missing';
     assert (select count(*)=2 from public.movie_manual_similar where movie_id=movie_id_value or similar_movie_id=movie_id_value), 'Similar links not reciprocal';
+    result := public.get_movie_page_payload(movie_id_value, null, false) #> '{movie,movie_countries}';
+    assert jsonb_array_length(result)=2 and result #>> '{0,countries,name}'=country_b and result #>> '{1,countries,name}'=country_a,
+      'Create did not keep the first occurrence of each country in the submitted order';
+    perform public.horroreiro_save_movie(movie_id_value, '{}', jsonb_build_object('countries',jsonb_build_array(country_a,country_b)), false);
+    result := public.get_movie_page_payload(movie_id_value, null, false) #> '{movie,movie_countries}';
+    assert result #>> '{0,countries,name}'=country_a and result #>> '{1,countries,name}'=country_b, 'Countries-only reorder was lost';
 
     -- A retry of the same create is read-only, including when its payload differs.
     perform public.horroreiro_save_movie(movie_id_value,'{"title":"Duplicate"}','{"genres":[],"countries":[],"posters":[],"similar":[]}',true);

@@ -80,6 +80,7 @@ const makeRows = count => Array.from({ length: count }, (_, i) => ({
 function query(table) {
   const filters = [];
   const orders = [];
+  const embeddedOrders = [];
   let offset = 0;
   let limit = 1000;
   let isPaged = false;
@@ -89,13 +90,17 @@ function query(table) {
     select(value) { select = value; return this; },
     eq(key, value) { filters.push(row => row[key] === value); return this; },
     in(key, values) { idCount = values.length; filters.push(row => values.includes(row[key])); return this; },
-    order(key, options = {}) { if (!options.foreignTable) orders.push([key, options.ascending !== false]); return this; },
+    order(key, options = {}) {
+      if (options.foreignTable) embeddedOrders.push([options.foreignTable, key]);
+      else orders.push([key, options.ascending !== false]);
+      return this;
+    },
     range(from, to) { offset = from; limit = Math.min(1000, to - from + 1); isPaged = true; return this; },
     limit(size) { limit = size; return this; },
     retry(enabled) { assert.equal(enabled, false); return this; },
     async then(resolve, reject) {
       try {
-        requests.push({ table, offset, limit, select, orders, idCount, isPaged });
+        requests.push({ table, offset, limit, select, orders, embeddedOrders, idCount, isPaged });
         if (pausePage?.table === table && pausePage.offset === offset) await pausePage.wait;
         if (failPage?.table === table && failPage.offset === offset && failPage.remaining !== 0) {
           if (failPage.remaining > 0) failPage.remaining -= 1;
@@ -149,7 +154,7 @@ const sandbox = vm.createContext({
 
 vm.runInContext(source.match(/const SUPABASE_ID_QUERY_CHUNK_SIZE = \d+;/)[0], sandbox);
 
-const names = ['fetchAllSupabaseRows', 'runMovieSelectWithOptionalColumns', 'fetchMovies',
+const names = ['fetchAllSupabaseRows', 'runMovieSelectWithOptionalColumns', 'fetchMovies', 'orderMovieTaxonomy',
   'createRatingStatsRequest', 'fetchMovieRatingStats', 'fetchMovieRatingStatsForMovie', 'fetchCurrentUserRatings',
   'fetchMovieWatchlist', 'fetchCatalogReviewSummary', 'getUniqueMovieIdsFromRows',
   'fetchCatalogProfileActivityMovieIds', 'fetchMoviesByIdsWithSelect', 'fetchSupabaseIdBatches', 'fetchLetterboxdImportMatchMovies'];
@@ -169,6 +174,9 @@ assert.equal(new Set(sandbox.allMovieRatings.map(row => row.id)).size, 2501);
 fixtures.movies = makeRows(2501);
 assert.equal(await sandbox.fetchMovies(), true);
 assert.equal(sandbox.allMovies.length, 2501, 'Full catalog must be complete');
+assert.deepEqual(requests.at(-1).embeddedOrders, [
+  ['movie_genres', 'position'], ['movie_countries', 'position'], ['movie_countries', 'country_id']
+]);
 assert.equal((await sandbox.fetchLetterboxdImportMatchMovies()).length, 2501, 'Import match index must be complete');
 fixtures.movie_rating_stats = makeRows(2501);
 await sandbox.fetchMovieRatingStats('confirmed');

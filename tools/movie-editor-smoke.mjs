@@ -81,6 +81,24 @@ assert.equal(calls[0].args.p_fields.title, 'Atomic fixture');
 assert.deepEqual(calls[0].args.p_relations.posters, []);
 assert.equal(update.updateSavePlan.hasAnyChanges, true);
 
+calls.length = 0;
+elements.countriesInput = { value: 'Japan\nCanada' };
+elements.genresInput = { value: 'Thriller\nMystery' };
+await controller.submitMovieUpdate({
+  ...options,
+  movieId: 'movie-fixture',
+  existingMovie: {
+    id: 'movie-fixture',
+    title: 'Atomic fixture',
+    movie_genres: [{ genres: { name: 'Mystery' } }, { genres: { name: 'Thriller' } }],
+    movie_countries: [{ countries: { name: 'Canada' } }, { countries: { name: 'Japan' } }]
+  }
+});
+assert.equal(calls.length, 1);
+assert.deepEqual(calls[0].args.p_relations, { genres: ['Thriller', 'Mystery'], countries: ['Japan', 'Canada'] });
+delete elements.countriesInput;
+delete elements.genresInput;
+
 // Refresh failures happen after commit; they must not be reported as a failed write.
 const statuses = [];
 const refresh = await controller.submitMovieCreate({
