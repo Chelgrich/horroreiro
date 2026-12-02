@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-02 — Exclude authentication returns and forms from analytics
+
+- Catalog and movie HTML skip Metrica on documents opened with Auth callback parameters, omit URL fragments on ordinary visits, and drop referrers containing callback parameters. The no-JavaScript counter pixel sends no referrer. Confirmation and recovery visits are no longer counted by the JavaScript counter.
+- The login modal and password settings fields are hidden from Webvisor and the corresponding forms are excluded from form analytics. Native login form submission uses POST, keeping entered credentials out of the URL if the browser submits before the application handler is installed.
+
 ## 2026-12-02 — Match catalog searches and film suggestions by words
 
 - The catalog and the similar-film picker share a browser matcher for titles, original titles, directors and aliases. The picker also accepts the existing year field. It handles Russian/English keyboard swaps and one typo per query in a word of at least four characters, including swapped letters. One- and two-character queries only return exact short titles or aliases. The catalog disables browser autocomplete and uses relevance in automatic list order during search. Explicit release order, filters and pagination still apply.

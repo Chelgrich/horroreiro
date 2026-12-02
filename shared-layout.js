@@ -230,7 +230,7 @@
   
     function getSharedAuthModalHtml() {
       return `
-        <div id="authModal" class="modal">
+        <div id="authModal" class="modal ym-hide-content">
           <div class="modal-backdrop" id="authModalBackdrop"></div>
   
           <div class="modal-dialog auth-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
@@ -239,7 +239,7 @@
               <button type="button" id="closeAuthModalButton" class="modal-close-button" aria-label="Закрыть"></button>
             </div>
   
-            <form id="loginForm" class="login-form login-form-modal auth-form-shell is-visible">
+            <form id="loginForm" method="post" class="login-form login-form-modal auth-form-shell is-visible ym-disable-submit">
               <input type="email" id="loginEmail" name="email" class="auth-mode-field is-visible" placeholder="Email" autocomplete="email">
               <input type="password" id="loginPassword" name="password" class="auth-mode-field is-visible" placeholder="Пароль" autocomplete="current-password">
               <input type="text" id="registerNickname" name="registerNickname" class="auth-conditional-field" placeholder="Никнейм" maxlength="24">
@@ -354,7 +354,7 @@
 
                 <section class="profile-settings-section" aria-labelledby="profileSettingsPasswordTitle">
                   <h3 id="profileSettingsPasswordTitle" class="profile-settings-section-title">Пароль</h3>
-                  <form id="profilePasswordForm" class="profile-settings-form profile-settings-password-form">
+                  <form id="profilePasswordForm" class="profile-settings-form profile-settings-password-form ym-hide-content ym-disable-submit">
                     <label for="profilePasswordCurrent">Старый пароль</label>
                     <input type="password" id="profilePasswordCurrent" autocomplete="current-password">
                     <label for="profilePasswordNew">Новый пароль</label>

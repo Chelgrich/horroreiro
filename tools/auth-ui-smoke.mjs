@@ -1,5 +1,35 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { createAuthUiController } from '../auth-ui-controller.js';
+
+for (const page of ['index.html', 'movie.html']) {
+  const html = await readFile(new URL(`../${page}`, import.meta.url), 'utf8');
+  const analytics = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
+    .map(match => match[1]).find(script => script.includes('scheduleCounterLoad'));
+  assert(analytics, `${page} must have the guarded analytics loader`);
+
+  function initializeAnalytics(location, referrer = '') {
+    const scripts = [];
+    const window = { location: new URL(location), setTimeout: start => start() };
+    const document = { readyState: 'complete', referrer, querySelector: () => null,
+      createElement: () => ({ dataset: {} }),
+      getElementsByTagName: () => [{ parentNode: { insertBefore: script => scripts.push(script) } }]
+    };
+    runInNewContext(analytics, { window, document, URL, URLSearchParams });
+    return { scripts, init: window.ym?.a?.[0]?.[2] };
+  }
+
+  for (const suffix of ['?auth_action=password-recovery', '?code=fixture', '?token_hash=fixture', '#access_token=fixture&refresh_token=fixture']) {
+    const { scripts, init } = initializeAnalytics(`https://fixture.test/${suffix}`);
+    assert.equal(scripts.length, 0, `${page} must skip analytics on authentication returns`);
+    assert.equal(init, undefined);
+  }
+  const { scripts, init } = initializeAnalytics('https://fixture.test/?q=film#reviews', 'https://fixture.test/?code=fixture');
+  assert.equal(scripts.length, 1);
+  assert.equal(init.url, 'https://fixture.test/?q=film');
+  assert.equal(init.referrer, '');
+}
 
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 function fixture(url = 'https://fixture.test/?keep=yes') {
