@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Keep the catalog skeleton highlight visible
+
+- The catalog uses a narrower highlight with a brighter center that stays within each placeholder as it sweeps from left to right. The same CSS applies to startup and interactive loading and respects reduced motion.
+
 ## 2026-12-02 — Enforce administrator MFA in production
 
 - Applied `tools/admin-mfa-enable.sql` after verifying that the administrator had a confirmed TOTP factor and an active AAL2 session. Production `public.is_admin()` now requires both the admin role and AAL2 with a verified factor.
