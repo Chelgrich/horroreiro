@@ -4440,10 +4440,6 @@ function initCurrentPageLinkGuard() {
   });
 }
 
-function escapeRegExp(value) {
-  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function normalizeDisplayNameValue(value) {
   return getProfileUtils().normalizeDisplayNameValue(value);
 }
@@ -4543,33 +4539,6 @@ function escapeHtml(value) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
-}
-
-function createSearchHighlighter(searchQuery) {
-  const normalizedQuery = normalizeSearchText(searchQuery);
-
-  if (!normalizedQuery) {
-    return escapeHtml;
-  }
-
-  const regexes = [...new Set(
-    normalizedQuery
-      .split(' ')
-      .map(word => escapeRegExp(word))
-      .filter(Boolean)
-  )]
-    .sort((a, b) => b.length - a.length)
-    .map(word => new RegExp(`(${word})`, 'gi'));
-
-  return text => {
-    let result = escapeHtml(text);
-
-    regexes.forEach(regex => {
-      result = result.replace(regex, '<mark>$1</mark>');
-    });
-
-    return result;
-  };
 }
 
 function saveCatalogScrollPosition() {
@@ -8022,12 +7991,34 @@ function loadLetterboxdImportTools() {
   return letterboxdImportToolsPromise;
 }
 
+let movieSearchToolsPromise;
+let movieSearchTools;
+let catalogSearch;
+let catalogSearchQuery;
+
+function loadMovieSearchTools() {
+  return movieSearchToolsPromise ??= import(getLazyFeatureModuleUrl('movie-search.js'))
+    .then(module => { movieSearchTools = module; })
+    .catch(error => {
+      movieSearchToolsPromise = null;
+      throw error;
+    });
+}
+
+function getCatalogSearch(query) {
+  if (query !== catalogSearchQuery || !catalogSearch) {
+    catalogSearch = movieSearchTools.createMovieSearch(query);
+    catalogSearchQuery = query;
+  }
+  return catalogSearch;
+}
+
 function getCatalogCardControllerContext() {
   return {
     document,
     getDefaultSearchQuery: () => searchInput?.value || '',
-    getSearchQueryWords,
-    createSearchHighlighter,
+    getCatalogSearch,
+    highlightMovieSearchText: (text, words) => movieSearchTools.highlightMovieSearchText(text, words, escapeHtml),
     escapeHtml,
     getHasCurrentUser: () => Boolean(currentUser),
     getIsAdmin: () => Boolean(isAdmin),
@@ -8035,7 +8026,6 @@ function getCatalogCardControllerContext() {
     getCurrentUserMovieState,
     getCatalogMovieMeta,
     getCatalogMovieCardLinksHtml,
-    getMatchedSearchAlias,
     getMovieAverageRating,
     getMovieVotesCount,
     areRatingStatsPending: areInitialCatalogRatingStatsPending,
@@ -8671,15 +8661,18 @@ function getMoviePageSimilarControllerContext() {
     getPosterImageAttributeHtml,
     getVotesLabel,
     normalizeManualSimilarMovieIds,
-    normalizeSearchText,
+    createMovieSearch: query => movieSearchTools.createMovieSearch(query, { includeYear: true }),
     getManualSimilarMovieLabel
   };
 }
 
 function ensureMoviePageSimilarControllerLoaded() {
   if (!moviePageSimilarControllerPromise) {
-    moviePageSimilarControllerPromise = import(getLazyFeatureModuleUrl('movie-page-similar.js'))
-      .then(module => {
+    moviePageSimilarControllerPromise = Promise.all([
+      import(getLazyFeatureModuleUrl('movie-page-similar.js')),
+      loadMovieSearchTools()
+    ])
+      .then(([module]) => {
         moviePageSimilarController = module.createMoviePageSimilarController(
           getMoviePageSimilarControllerContext()
         );
@@ -9645,13 +9638,6 @@ function buildCatalogMovieMeta(movie) {
   const countryNames = movieCountries
     .map(item => item?.countries?.name)
     .filter(Boolean);
-  const searchAliases = Array.isArray(movie?.search_aliases)
-    ? movie.search_aliases.filter(Boolean)
-    : [];
-  const searchAliasEntries = searchAliases.map(alias => ({
-    alias,
-    normalizedAlias: normalizeSearchText(alias)
-  }));
   const subgenreKeys = Array.isArray(movie?.tags_perceived)
     ? movie.tags_perceived.filter(Boolean)
     : [];
@@ -9670,18 +9656,6 @@ function buildCatalogMovieMeta(movie) {
     countriesText,
     subgenreKeys: new Set(subgenreKeys),
     formatKeys: new Set(Array.isArray(movie?.formats) ? movie.formats.filter(Boolean) : []),
-    searchAliasEntries,
-    visibleSearchTexts: [
-      movie?.title,
-      movie?.original_title,
-      movie?.director
-    ].map(value => normalizeSearchText(value)),
-    searchableText: normalizeSearchText([
-      movie?.title,
-      movie?.original_title,
-      movie?.director,
-      ...searchAliases
-    ].join(' ')),
     get cardRender() {
       return cardRender ??= buildCatalogMovieCardRenderMeta(movie, genresText, countriesText);
     }
@@ -9771,56 +9745,6 @@ function rebuildCatalogMovieMeta() {
   allCountryNames = Array.from(catalogCountryNames).sort((firstName, secondName) =>
     firstName.localeCompare(secondName, 'ru')
   );
-}
-
-function getMatchedSearchAlias(movie, searchQuery, queryWords = null) {
-  const normalizedQuery = Array.isArray(queryWords)
-    ? queryWords.join(' ')
-    : normalizeSearchText(searchQuery);
-
-  if (!normalizedQuery) {
-    return null;
-  }
-
-  const meta = getCatalogMovieMeta(movie);
-  const words = Array.isArray(queryWords)
-    ? queryWords
-    : normalizedQuery.split(' ').filter(Boolean);
-  const hasVisibleMatch = meta.visibleSearchTexts.some(text =>
-    words.every(word => text.includes(word))
-  );
-
-  if (hasVisibleMatch) {
-    return null;
-  }
-
-  return meta.searchAliasEntries.find(entry =>
-    words.every(word => entry.normalizedAlias.includes(word))
-  )?.alias || null;
-}
-
-function getSearchQueryWords(searchQuery) {
-  const normalizedQuery = normalizeSearchText(searchQuery);
-
-  if (!normalizedQuery) {
-    return [];
-  }
-
-  return normalizedQuery.split(' ').filter(Boolean);
-}
-
-function movieMatchesSearch(movie, searchQuery, queryWords = null) {
-  const words = Array.isArray(queryWords)
-    ? queryWords
-    : getSearchQueryWords(searchQuery);
-
-  if (words.length === 0) {
-    return true;
-  }
-
-  const meta = getCatalogMovieMeta(movie);
-
-  return words.every(word => meta.searchableText.includes(word));
 }
 
 function setToastActionState(toastElement, actionButtonElement, isVisible) {
@@ -14117,7 +14041,9 @@ function renderEmptyState() {
 
   let emptyStateText = 'В каталоге пока нет фильмов.';
 
-  if (hasSearchQuery && hasActiveFilters) {
+  if (hasSearchQuery && getCatalogSearch(searchQuery).short) {
+    emptyStateText = 'Введите хотя бы 3 символа для поиска по части названия.';
+  } else if (hasSearchQuery && hasActiveFilters) {
     emptyStateText = `
       По запросу «${searchQuery}» ничего не найдено.
       Сейчас выдачу также ограничивают фильтры: ${filtersSummary}.
@@ -14186,7 +14112,7 @@ function renderEmptyState() {
       <div class="empty-state-icon" aria-hidden="true">◌</div>
       <div class="empty-state-title">${emptyStateTitle}</div>
       <div class="empty-state-text">
-        ${emptyStateText}
+        ${escapeHtml(emptyStateText)}
       </div>
       ${emptyStateActions}
     </div>
@@ -14792,10 +14718,10 @@ function getCatalogDerivedStateSignature(filterState, selectedSortMode) {
   });
 }
 
-function getCatalogFilterToolsContext() {
+function getCatalogFilterToolsContext(filterState) {
   return {
     getCatalogMovieMeta,
-    movieMatchesSearch,
+    matchSearch: filterState.hasSearchQuery ? getCatalogSearch(filterState.searchQuery).match : null,
     getMovieAverageRating,
     getCatalogMovieYearFilterValue,
     catalogReviewedMovieIds,
@@ -14803,18 +14729,20 @@ function getCatalogFilterToolsContext() {
   };
 }
 
-function filterCatalogMovies(filterState, { skipSorting = false, selectedSortMode = sortMode?.value || 'default' } = {}) {
-  const sourceMovies = skipSorting
-    ? allMovies
-    : (getCatalogSortedMoviesSource(selectedSortMode) || allMovies);
+function filterCatalogMovies(filterState, selectedSortMode) {
+  const sourceMovies = getCatalogSortedMoviesSource(selectedSortMode) || allMovies;
+  const context = getCatalogFilterToolsContext(filterState);
   const filteredMovies = getCatalogFilterTools().filterCatalogMovies(
     sourceMovies,
     filterState,
-    getCatalogFilterToolsContext()
+    context
   );
 
-  if (!skipSorting && sourceMovies === allMovies) {
+  if (sourceMovies === allMovies) {
     sortMovies(filteredMovies, selectedSortMode);
+  }
+  if (context.matchSearch && selectedSortMode === 'default' && viewMode?.value !== 'releases') {
+    filteredMovies.sort((a, b) => context.matchSearch(a).rank - context.matchSearch(b).rank);
   }
 
   return filteredMovies;
@@ -14829,7 +14757,7 @@ function getCatalogDerivedState() {
     return catalogDerivedStateCache.state;
   }
 
-  const filteredMovies = filterCatalogMovies(filterState, { selectedSortMode });
+  const filteredMovies = filterCatalogMovies(filterState, selectedSortMode);
   const paginationState = getCatalogPaginationState(filteredMovies.length);
   const pageMovies = filteredMovies.slice(paginationState.startIndex, paginationState.endIndex);
   const state = {
@@ -14872,7 +14800,6 @@ function getCatalogFilterStateSnapshot(options = {}) {
   const selectedWatchlist = watchlistFilter.value;
   const selectedWatched = watchedFilter.value;
   const searchQuery = searchInput.value;
-  const searchQueryWords = getSearchQueryWords(searchQuery);
 
   return getCatalogFilterTools().getCatalogFilterStateSnapshot({
     selectedGenre: ignoreGenre ? '' : genreFilter.value,
@@ -14885,7 +14812,6 @@ function getCatalogFilterStateSnapshot(options = {}) {
     selectedWatchlist,
     selectedWatched,
     searchQuery,
-    searchQueryWords,
     hasCurrentUser: Boolean(currentUser),
     hasProfileActivityFilter: isCatalogProfileActivityActive(),
     profileActivityMovieIds: getCatalogProfileActivityMatchSet(),
@@ -14894,10 +14820,11 @@ function getCatalogFilterStateSnapshot(options = {}) {
 }
 
 function getDynamicFilterOptionCounts() {
+  const filterState = getCatalogFilterStateSnapshot();
   return getCatalogFilterTools().getDynamicFilterOptionCounts(
     allMovies,
-    getCatalogFilterStateSnapshot(),
-    getCatalogFilterToolsContext()
+    filterState,
+    getCatalogFilterToolsContext(filterState)
   );
 }
 
@@ -15144,7 +15071,10 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
   if (loadPageDetails) loadCatalogPageDetails(pageMovies);
 }
 
-const debouncedRenderMovies = createDebouncedCatalogRender(200);
+const debouncedRenderSearch = debounce(() => {
+  refreshDynamicFilterOptions();
+  renderCatalogAndRestoreScrollPosition();
+}, 200);
 
 let lastSearchQuery = '';
 
@@ -15328,7 +15258,8 @@ function bindCatalogPageEvents() {
     closeFiltersModal();
   });
 
-  searchInput?.addEventListener('input', () => {
+  searchInput?.addEventListener('input', event => {
+    if (event.isComposing) return;
     const query = searchInput.value.trim();
 
     if (searchClearBtn) {
@@ -15345,8 +15276,7 @@ function bindCatalogPageEvents() {
     }
 
     prepareCatalogStateForDeferredRender({ resetPage: true });
-    refreshDynamicFilterOptions();
-    debouncedRenderMovies();
+    debouncedRenderSearch();
   });
 
   searchInput?.addEventListener('keydown', event => {
@@ -15645,6 +15575,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     catalogCardControllerReady,
     catalogRenderControllerReady,
     catalogFilterToolsReady,
+    loadMovieSearchTools(),
     paginationToolsReady,
     catalogUrlStateToolsReady,
     catalogPresetToolsReady,

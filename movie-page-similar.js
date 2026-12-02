@@ -10,25 +10,9 @@ export function createMoviePageSimilarController(context = {}) {
     getPosterImageAttributeHtml,
     getVotesLabel,
     normalizeManualSimilarMovieIds,
-    normalizeSearchText,
+    createMovieSearch,
     getManualSimilarMovieLabel
   } = context;
-
-  function doesMovieMatchManualSimilarSearch(movie, normalizedQuery) {
-    if (!normalizedQuery) {
-      return false;
-    }
-
-    const searchValues = [
-      getManualSimilarMovieLabel(movie),
-      movie?.original_title,
-      movie?.director,
-      movie?.year,
-      ...(Array.isArray(movie?.search_aliases) ? movie.search_aliases : [])
-    ];
-
-    return searchValues.some(value => normalizeSearchText(value).includes(normalizedQuery));
-  }
 
   function getMoviePageSimilarSearchSuggestions({
     movie = null,
@@ -37,9 +21,7 @@ export function createMoviePageSimilarController(context = {}) {
     query = '',
     limit = 8
   } = {}) {
-    const normalizedQuery = normalizeSearchText(query);
-
-    if (!normalizedQuery || !Array.isArray(movies) || movies.length === 0) {
+    if (!String(query || '').trim() || !Array.isArray(movies) || movies.length === 0) {
       return [];
     }
 
@@ -48,15 +30,11 @@ export function createMoviePageSimilarController(context = {}) {
       ...normalizeManualSimilarMovieIds(selectedMovieIds).map(movieId => String(movieId))
     ].filter(Boolean));
 
+    const { match } = createMovieSearch(query);
     return movies
-      .filter(item => (
-        item?.id &&
-        !excludedMovieIds.has(String(item.id)) &&
-        doesMovieMatchManualSimilarSearch(item, normalizedQuery)
-      ))
-      .slice()
+      .filter(item => item?.id && !excludedMovieIds.has(String(item.id)) && match(item))
       .sort((firstMovie, secondMovie) => (
-        getManualSimilarMovieLabel(firstMovie).localeCompare(
+        match(firstMovie).rank - match(secondMovie).rank || getManualSimilarMovieLabel(firstMovie).localeCompare(
           getManualSimilarMovieLabel(secondMovie),
           'ru'
         )
@@ -123,7 +101,7 @@ export function createMoviePageSimilarController(context = {}) {
     if (suggestions.length === 0) {
       return `
       <div class="movie-page-similar-editor-hint">
-        Ничего не найдено.
+        ${createMovieSearch(query).short ? 'Введите хотя бы 3 символа для поиска по части названия.' : 'Ничего не найдено.'}
       </div>
     `;
     }
@@ -269,7 +247,9 @@ export function createMoviePageSimilarController(context = {}) {
           placeholder="Название, оригинальное название, режиссёр"
           value="${escapeHtml(query)}"
           autocomplete="off"
+          autocorrect="off"
           spellcheck="false"
+          maxlength="160"
           data-movie-page-similar-search="true"
           ${isSaving ? 'disabled' : ''}
         >
@@ -777,6 +757,7 @@ export function createMoviePageSimilarController(context = {}) {
     editor
       .querySelector('[data-movie-page-similar-search="true"]')
       ?.addEventListener('input', event => {
+        if (event.isComposing) return;
         const searchInputElement = event.currentTarget;
         const selectionStart = searchInputElement.selectionStart;
 
@@ -899,7 +880,6 @@ export function createMoviePageSimilarController(context = {}) {
   }
 
   return {
-    doesMovieMatchManualSimilarSearch,
     getMoviePageSimilarSearchSuggestions,
     getMoviePageSimilarSelectedMovies,
     getMoviePageSimilarEditorStatusHtml,

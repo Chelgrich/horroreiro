@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-02 — Match catalog searches and film suggestions by words
+
+- The catalog and the similar-film picker share a browser matcher for titles, original titles, directors and aliases. The picker also accepts the existing year field. It handles Russian/English keyboard swaps and one typo per query in a word of at least four characters, including swapped letters. One- and two-character queries only return exact short titles or aliases. The catalog disables browser autocomplete and uses relevance in automatic list order during search. Explicit release order, filters and pagination still apply.
+- The matcher indexes films on demand from the existing rows, reuses matches during filter counts and rendering, and escapes search text before displaying it. Search matching makes no requests to Supabase.
+
 ## 2026-11-26 — Start profile cards from the server profile ID
 
 - Profile HTML carries the public ID and handle from the existing SEO lookup. On a cold load a matching hint starts the activity preview in parallel with the live profile lookup. The client uses the result only after that lookup confirms the ID. Missing or mismatched hints use the live identity and the existing preview path.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { createMovieSearch } from '../movie-search.js';
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const functions = [
@@ -32,7 +33,7 @@ const index = vm.createContext({
 });
 vm.runInContext(functions, index);
 index.rebuildCatalogMovieMeta();
-assert.equal(index.getCatalogMovieMeta(indexMovies[659]).searchableText, 'movie 659 alias 659');
+assert.equal(createMovieSearch('alias 659').match(indexMovies[659])?.alias, 'Alias 659');
 assert.deepEqual(preparedCards, [], 'Building or reading the search index must not format any card HTML');
 for (const movie of indexMovies.slice(0, 40)) assert.equal(index.getCatalogMovieMeta(movie).cardRender.title, movie.title);
 assert.deepEqual(preparedCards, indexMovies.slice(0, 40).map(movie => movie.id));

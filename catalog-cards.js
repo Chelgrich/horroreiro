@@ -2,8 +2,8 @@ export function createCatalogCardController(context = {}) {
   const {
     document: documentRef = globalThis.document,
     getDefaultSearchQuery,
-    getSearchQueryWords,
-    createSearchHighlighter,
+    getCatalogSearch,
+    highlightMovieSearchText,
     escapeHtml,
     getHasCurrentUser,
     getIsAdmin,
@@ -11,7 +11,6 @@ export function createCatalogCardController(context = {}) {
     getCurrentUserMovieState,
     getCatalogMovieMeta,
     getCatalogMovieCardLinksHtml,
-    getMatchedSearchAlias,
     getMovieAverageRating,
     getMovieVotesCount,
     areRatingStatsPending = () => false,
@@ -37,17 +36,7 @@ export function createCatalogCardController(context = {}) {
   }
 
   function createMovieCardRenderContext(searchQuery = getDefaultSearchQuery()) {
-    return {
-      searchQuery,
-      queryWords: getSearchQueryWords(searchQuery),
-      highlightText: createSearchHighlighter(searchQuery)
-    };
-  }
-
-  function getHighlightedCatalogText(value, renderContext, fallbackHtml = escapeHtml(value)) {
-    return renderContext.queryWords.length > 0
-      ? renderContext.highlightText(value)
-      : fallbackHtml;
+    return getCatalogSearch(searchQuery);
   }
 
   function getUserRatingControlsHtml(currentUserRating, isRatingBusy = false) {
@@ -112,17 +101,17 @@ export function createCatalogCardController(context = {}) {
     return controlsHtml;
   }
 
-  function getMovieCardDetailsHtml(movie, renderContext, cardRenderMeta) {
-    if (renderContext.queryWords.length === 0) {
+  function getMovieCardDetailsHtml(movie, searchMatch, cardRenderMeta) {
+    if (!searchMatch) {
       return cardRenderMeta.staticDetailsHtml;
     }
 
-    const titleHtml = getHighlightedCatalogText(movie.title, renderContext, cardRenderMeta.escapedTitle);
+    const titleHtml = highlightMovieSearchText(movie.title, searchMatch.words);
     const originalTitleHtml = movie.original_title
-      ? getHighlightedCatalogText(movie.original_title, renderContext, cardRenderMeta.escapedOriginalTitle)
+      ? highlightMovieSearchText(movie.original_title, searchMatch.words)
       : '';
     const directorHtml = movie.director
-      ? getHighlightedCatalogText(movie.director, renderContext, cardRenderMeta.escapedDirector)
+      ? highlightMovieSearchText(movie.director, searchMatch.words)
       : '-';
 
     return `
@@ -280,15 +269,12 @@ export function createCatalogCardController(context = {}) {
   function getPosterHtml(
     movie,
     userMovieState,
-    matchedSearchAlias = null,
-    renderContext = createMovieCardRenderContext(),
+    searchMatch,
     isWatchlistBusy = false,
     cardRenderMeta = getCatalogMovieMeta(movie).cardRender,
     renderOptions = {}
   ) {
-    const matchedSearchAliasHtml = matchedSearchAlias
-      ? getHighlightedCatalogText(matchedSearchAlias, renderContext)
-      : '';
+    const matchedSearchAlias = searchMatch?.alias;
 
     return `
       <div class="movie-poster-block">
@@ -301,7 +287,7 @@ export function createCatalogCardController(context = {}) {
                 ? `
                   <div class="movie-search-alias-hint">
                     <span class="movie-search-alias-hint-label">Альт:</span>
-                    ${matchedSearchAliasHtml}
+                    ${highlightMovieSearchText(matchedSearchAlias, searchMatch.words)}
                   </div>
                 `
                 : ''
@@ -374,11 +360,7 @@ export function createCatalogCardController(context = {}) {
     const userMovieState = getCurrentUserMovieState(movieId) || {};
     const meta = getCatalogMovieMeta(movie);
     const cardRenderMeta = meta.cardRender;
-    const matchedSearchAlias = getMatchedSearchAlias(
-      movie,
-      renderContext.searchQuery,
-      renderContext.queryWords
-    );
+    const searchMatch = renderContext.match(movie);
 
     card.className = 'movie-card';
 
@@ -416,13 +398,12 @@ export function createCatalogCardController(context = {}) {
     const posterHtml = getPosterHtml(
       movie,
       userMovieState,
-      matchedSearchAlias,
-      renderContext,
+      searchMatch,
       isWatchlistBusy,
       cardRenderMeta,
       renderOptions
     );
-    const detailsHtml = getMovieCardDetailsHtml(movie, renderContext, cardRenderMeta);
+    const detailsHtml = getMovieCardDetailsHtml(movie, searchMatch, cardRenderMeta);
 
     card.innerHTML = `
       ${posterHtml}

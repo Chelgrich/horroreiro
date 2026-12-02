@@ -3,7 +3,9 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { createCatalogCardController } from '../catalog-cards.js';
 import { createCatalogRenderController } from '../catalog-render.js';
-import { doesMovieMatchCatalogFilters } from '../catalog-filters.js';
+import { doesMovieMatchCatalogFilters, filterCatalogMovies, getCatalogFilterStateSnapshot } from '../catalog-filters.js';
+import { createMovieSearch, highlightMovieSearchText } from '../movie-search.js';
+import { createMoviePageSimilarController } from '../movie-page-similar.js';
 import { createAdminActionTools } from '../admin-actions.js';
 import { createMovieUserStateController } from '../movie-user-state.js';
 import { createMoviePageOrchestratorController } from '../movie-page-orchestrator.js';
@@ -59,6 +61,39 @@ assert.equal(doesMovieMatchCatalogFilters({ id: 'movie' }, { hasRatingRange: tru
   getMovieAverageRating: () => 8
 }, {}), true, 'Valid rating filters retain their behavior');
 assert.throws(() => createAdminActionTools({}).buildManualSimilarAuditReport(), TypeError);
+
+const insidious = { id: 'one', title: 'Астрал', original_title: 'Insidious', director: 'Джеймс Ван', year: 2010 };
+const sequel = { id: 'two', title: 'Астрал: Глава 2', original_title: 'Insidious: Chapter 2' };
+const it = { id: 'three', title: 'Оно', original_title: 'It', search_aliases: ['Клоун Пеннивайз'] };
+for (const query of ['fcnhfk', 'штышвшщгы', 'асртал', 'астал', 'астраал', 'астрол', 'Джеймс', 'астрал джеймс', 'Insidious ДЖЕЙМС']) {
+  assert(createMovieSearch(query).match(insidious), `Expected a match for ${query}`);
+}
+assert.equal(createMovieSearch('ас').match(insidious), null);
+assert.equal(createMovieSearch('In').match(insidious), null);
+assert.equal(createMovieSearch('Ит').match(it), null);
+assert.equal(createMovieSearch('It').match(it)?.rank, 0);
+assert.equal(createMovieSearch('астрал 3').match(sequel), null);
+assert.equal(createMovieSearch('пенниваиз').match(it)?.alias, 'Клоун Пеннивайз');
+const corrected = createMovieSearch('fcnhfk');
+assert(corrected.match(insidious).rank < corrected.match(sequel).rank);
+const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+assert.equal(highlightMovieSearchText('Астрал & <3', corrected.match(insidious).words, escapeText), '<mark>Астрал</mark> &amp; &lt;3');
+assert.equal(highlightMovieSearchText('Чёрный лес', ['черн'], escapeText), '<mark>Чёрный</mark> лес');
+
+const similar = createMoviePageSimilarController({
+  createMovieSearch: query => createMovieSearch(query, { includeYear: true }),
+  getManualSimilarMovieLabel: movie => movie.title,
+  normalizeManualSimilarMovieIds: ids => ids
+});
+const movies = [sequel, it, insidious];
+assert.deepEqual(similar.getMoviePageSimilarSearchSuggestions({ movies, query: 'ас' }), []);
+assert.deepEqual(similar.getMoviePageSimilarSearchSuggestions({ movies, query: 'fcnhfk' }), [insidious, sequel]);
+assert.deepEqual(similar.getMoviePageSimilarSearchSuggestions({ movies, query: 'fcnhfk 2010' }), [insidious]);
+assert.deepEqual(similar.getMoviePageSimilarSearchSuggestions({ movies, query: 'fcnhfk', selectedMovieIds: ['one'] }), [sequel]);
+assert.deepEqual(filterCatalogMovies(movies, getCatalogFilterStateSnapshot({ searchQuery: 'fcnhfk', selectedGenre: 'Horror' }), {
+  matchSearch: corrected.match,
+  getCatalogMovieMeta: movie => ({ genreNames: new Set(movie === sequel ? ['Horror'] : []) })
+}), [sequel]);
 
 const page = createMoviePageOrchestratorController({ location: { pathname: '/movie/fixture', search: '' } });
 await assert.rejects(page.initMoviePage({}), TypeError, 'Missing session/data initialization cannot silently succeed');

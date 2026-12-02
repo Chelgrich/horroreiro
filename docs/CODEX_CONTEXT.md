@@ -278,6 +278,8 @@ The full catalog index excludes external links. After each render, the catalog r
 
 `catalog-filters.js` is lazy-loaded only on catalog pages and owns catalog filter state shaping, movie filter matching, numeric range matching, dynamic filter option counts, and filter-modal chip scoping. `app.js` keeps reading filter controls, building user-facing chip labels, refreshing select/range UI, sorting, pagination slicing, and rendering.
 
+`movie-search.js` is loaded by the catalog and movie detail similar-film tools. It caches normalized title/director/alias words by film row and match results by query. Catalog filters, counts and card highlights share the active query's matcher. Automatic list order ranks search results by relevance with release order as the tiebreaker.
+
 `catalog-return-cache.js` is lazy-loaded on catalog pages and movie detail pages. It owns catalog session/DOM snapshots and their signatures. `app.js` composes and hydrates the snapshots, restores scroll, and applies data updates. A valid same-user snapshot reveals the catalog before background refresh. One Supabase call gates the movie index, public rating aggregates and reviewed movie IDs independently. If the database can identify every affected movie since the saved revision, read those rows with their links, replace them in the index, and invalidate their poster galleries. Recalculate filtering and ordering while retaining unchanged visible list cards when the rest of the render state matches. Missing history or rows requires a full index read and a new batch of visible links. Explicit reload or a failed version check refreshes all three datasets. Viewer data keeps its own refresh logic.
 
 Catalog fast-return startup:

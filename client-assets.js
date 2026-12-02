@@ -31,6 +31,7 @@ export const clientJsAssets = [
   "movie-page-orchestrator.js",
   "movie-page-similar.js",
   "movie-page-shell.js",
+  "movie-search.js",
   "movie-social.js",
   "movie-warm-start.js",
   "movie-user-state.js",

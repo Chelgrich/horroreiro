@@ -148,8 +148,8 @@
         <div class="form-row catalog-search-row">
           <label for="searchInput">Поиск:</label>
           <div class="search-input-wrapper">
-            <input type="text" id="searchInput" placeholder="Название, оригинальное название, режиссёр">
-            <button type="button" id="searchClearBtn" class="search-clear-btn">×</button>
+            <input type="text" id="searchInput" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="160" placeholder="Название, оригинальное название, режиссёр">
+            <button type="button" id="searchClearBtn" class="search-clear-btn" aria-label="Очистить поиск">×</button>
           </div>
         </div>
 
@@ -169,7 +169,8 @@
           <div class="form-row filter-sort">
             <label for="sortMode">Сортировка:</label>
             <select id="sortMode" name="sortMode">
-              <option value="default">Сначала новые</option>
+              <option value="default">Автоматически</option>
+              <option value="newest">Сначала новые</option>
               <option value="oldest">Сначала старые</option>
             </select>
           </div>

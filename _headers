@@ -89,6 +89,9 @@
 /movie-page-shell.js
   Cache-Control: public, max-age=0, must-revalidate
 
+/movie-search.js
+  Cache-Control: public, max-age=0, must-revalidate
+
 /movie-social.js
   Cache-Control: public, max-age=0, must-revalidate
 

@@ -27,7 +27,6 @@ function getCatalogFilterStateSnapshot({
   selectedWatchlist = '',
   selectedWatched = '',
   searchQuery = '',
-  searchQueryWords = [],
   hasCurrentUser = false,
   hasProfileActivityFilter = false,
   profileActivityMovieIds = new Set(),
@@ -52,8 +51,7 @@ function getCatalogFilterStateSnapshot({
     selectedWatched,
     hasWatchedFilter: selectedWatched === 'watched' || selectedWatched === 'unwatched',
     searchQuery,
-    searchQueryWords,
-    hasSearchQuery: Array.isArray(searchQueryWords) && searchQueryWords.length > 0,
+    hasSearchQuery: Boolean(searchQuery.trim()),
     hasCurrentUser: Boolean(hasCurrentUser),
     hasProfileActivityFilter: Boolean(hasProfileActivityFilter),
     profileActivityMovieIds,
@@ -81,14 +79,10 @@ function getCurrentUserMovieState(context, movieId) {
   return context.getCurrentUserMovieState(movieId);
 }
 
-function doesMovieMatchSearch(context, movie, filterState) {
-  return context.movieMatchesSearch(movie, filterState.searchQuery, filterState.searchQueryWords);
-}
-
 function doesMovieMatchCatalogFilters(movie, filterState, context, meta = getContextMovieMeta(context, movie)) {
   if (
     filterState.hasSearchQuery &&
-    !doesMovieMatchSearch(context, movie, filterState)
+    !context.matchSearch(movie)
   ) {
     return false;
   }
@@ -211,7 +205,7 @@ function getCatalogFilterMatches(movie, filterState, context, meta = getContextM
     ),
     search: (
       !filterState.hasSearchQuery ||
-      doesMovieMatchSearch(context, movie, filterState)
+      Boolean(context.matchSearch(movie))
     ),
     genre: !filterState.selectedGenre || meta.genreNames.has(filterState.selectedGenre),
     subgenre: !filterState.selectedSubgenre || meta.subgenreKeys.has(filterState.selectedSubgenre),
