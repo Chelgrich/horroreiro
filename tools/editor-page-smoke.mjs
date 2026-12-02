@@ -6,12 +6,26 @@ import createQr from '../assets/vendor/qrcode-generator-2.0.4.js';
 globalThis.document = { title: '' };
 
 const diagnostics = [];
+const frames = [];
+const paintTasks = [];
+globalThis.requestAnimationFrame = callback => frames.push(callback);
+globalThis.window = { setTimeout: callback => paintTasks.push(callback) };
 let user = { id: 'editor' };
+let warmDom = false;
+let movieRows = [];
 let pageWrites = 0;
 const slot = { outerHTML: '' };
+const diagnosticsBlock = { open: false };
+const diagnosticsToggle = { parentElement: diagnosticsBlock, addEventListener(_name, listener) { this.click = listener; } };
 const editorPage = {
-  set innerHTML(html) { this.html = html; pageWrites++; },
+  set innerHTML(html) {
+    this.html = html;
+    diagnosticsBlock.open = html.includes('data-editor-diagnostics open');
+    pageWrites++;
+  },
   querySelector(selector) {
+    if (selector === '[data-editor-diagnostics]') return this.html?.includes('data-editor-diagnostics>') || diagnosticsBlock.open ? diagnosticsBlock : null;
+    if (selector === '[data-editor-diagnostics] > summary') return this.querySelector('[data-editor-diagnostics]') ? diagnosticsToggle : null;
     assert.equal(selector, '[data-editor-diagnostics-loading]');
     return this.html.includes('data-editor-diagnostics-loading') ? slot : null;
   }
@@ -25,9 +39,9 @@ const controller = createEditorPageController({
     return { isCurrent: () => user === viewer };
   },
   shouldUseAuthenticatedUi: () => Boolean(user),
-  hasWarmStartedPageDom: () => false,
+  hasWarmStartedPageDom: () => warmDom,
   escapeHtml: String,
-  fetchAdminCompletenessMovieRows: async () => [],
+  fetchAdminCompletenessMovieRows: async () => movieRows,
   fetchAdminMoviePosterImageRows: async () => [],
   fetchAdminAutoRelatedDiagnostics: () => new Promise((resolve, reject) => diagnostics.push({ resolve, reject })),
   groupRowsByMovieId: () => new Map()
@@ -39,9 +53,20 @@ assert.match(editorPage.html, /editor-page-summary-grid/, 'Pending diagnostics m
 assert.match(editorPage.html, /data-editor-diagnostics-loading/);
 assert(editorPage.html.indexOf('editor-page-issue-grid') < editorPage.html.indexOf('data-editor-diagnostics-loading'));
 await firstLoad;
+assert.equal(diagnostics.length, 0, 'The diagnostics request waits until after the first summary frame');
+frames.shift()();
+assert.equal(diagnostics.length, 0, 'The frame callback must let the browser paint first');
+paintTasks.shift()();
+assert.equal(diagnostics.length, 1);
 
 const refresh = controller.loadEditorPage();
 await refresh;
+diagnosticsToggle.click({ currentTarget: diagnosticsToggle });
+diagnosticsBlock.open = true;
+assert.equal(diagnostics.length, 2, 'Opening starts the request immediately');
+frames.shift()();
+paintTasks.shift()();
+assert.equal(diagnostics.length, 2, 'An already opened block shares the background request');
 const writesWithSummary = pageWrites;
 diagnostics[0].resolve({});
 await setImmediate();
@@ -53,17 +78,45 @@ assert.match(slot.outerHTML, /diagnostics unavailable/);
 assert.equal(pageWrites, writesWithSummary, 'Diagnostics must update their own block');
 
 await controller.loadEditorPage();
+assert.match(editorPage.html, /data-editor-diagnostics open/);
+frames.shift()();
+paintTasks.shift()();
 diagnostics[2].resolve({});
 await setImmediate();
 assert.match(slot.outerHTML, /editor-page-auto-related-summary-grid/);
 
 await controller.loadEditorPage();
+frames.shift()();
+paintTasks.shift()();
 user = null;
 await controller.loadEditorPage();
 diagnostics[3].reject(new Error('signed out'));
 await setImmediate();
 assert.match(editorPage.html, /data-editor-action="login"/);
 assert.match(slot.outerHTML, /editor-page-auto-related-summary-grid/, 'Late diagnostics must be ignored after sign-out');
+
+user = { id: 'editor' };
+await controller.loadEditorPage();
+user = null;
+frames.shift()();
+paintTasks.shift()();
+assert.equal(diagnostics.length, 4, 'Sign-out cancels diagnostics that were waiting to start');
+
+user = { id: 'editor' };
+warmDom = true;
+diagnosticsBlock.open = false;
+let finishMovies;
+movieRows = new Promise(resolve => { finishMovies = resolve; });
+const warmLoad = controller.loadEditorPage();
+diagnosticsToggle.click({ currentTarget: diagnosticsToggle });
+diagnosticsBlock.open = true;
+assert.equal(diagnostics.length, 5, 'Opening a restored block starts diagnostics while the summary refreshes');
+diagnostics[4].resolve({ summary: { movies: 3 } });
+finishMovies([]);
+await warmLoad;
+await setImmediate();
+assert.match(editorPage.html, /data-editor-diagnostics open/);
+assert.match(slot.outerHTML, /0\/3/);
 
 const elements = new Map();
 function element(id) {

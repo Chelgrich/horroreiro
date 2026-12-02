@@ -744,19 +744,16 @@ export function createEditorPageController(context = {}) {
   function renderEditorAutoRelatedDiagnostics(diagnostics) {
     if (diagnostics === undefined) {
       return `
-        <section class="editor-page-block editor-page-auto-related-block" data-editor-diagnostics-loading>
-          <div class="editor-page-section-header"><h2>Автопохожие</h2></div>
-          <div role="status" aria-label="Загрузка диагностики автопохожих">
-            <div class="editor-page-auto-related-summary-grid" aria-hidden="true">
-              ${Array.from({ length: 6 }, () => `
-                <div class="editor-page-auto-related-stat">
-                  <span class="skeleton-line" style="--skeleton-width:3rem"></span>
-                  <span class="skeleton-line" style="--skeleton-width:8rem"></span>
-                </div>
-              `).join('')}
-            </div>
+        <div data-editor-diagnostics-loading role="status" aria-label="Загрузка диагностики автопохожих">
+          <div class="editor-page-auto-related-summary-grid" aria-hidden="true">
+            ${Array.from({ length: 6 }, () => `
+              <div class="editor-page-auto-related-stat">
+                <span class="skeleton-line" style="--skeleton-width:3rem"></span>
+                <span class="skeleton-line" style="--skeleton-width:8rem"></span>
+              </div>
+            `).join('')}
           </div>
-        </section>
+        </div>
       `;
     }
 
@@ -766,13 +763,10 @@ export function createEditorPageController(context = {}) {
 
     if (diagnostics.error) {
       return `
-        <section class="editor-page-block editor-page-auto-related-block editor-page-auto-related-error-state">
-          <div class="editor-page-section-header">
-            <h2>Автопохожие</h2>
-            <span>диагностика недоступна</span>
-          </div>
+        <div class="editor-page-auto-related-error-state">
+          <div class="editor-page-section-header"><span>Диагностика недоступна</span></div>
           <p class="editor-page-empty-state">${escapeHtml(diagnostics.error)}</p>
-        </section>
+        </div>
       `;
     }
 
@@ -791,9 +785,8 @@ export function createEditorPageController(context = {}) {
     const canBatchSyncWeakPairs = canRunProviderSync && weakPairMovieIds.length > 0;
 
     return `
-      <section class="editor-page-block editor-page-auto-related-block">
+      <div>
         <div class="editor-page-section-header">
-          <h2>Автопохожие</h2>
           <span>серверная диагностика materialized-связей</span>
           <div class="editor-page-auto-related-header-actions">
             <button
@@ -868,11 +861,11 @@ export function createEditorPageController(context = {}) {
               : '<p class="editor-page-issue-empty">Исключений нет.</p>'
           )}
         </div>
-      </section>
+      </div>
     `;
   }
 
-  function renderEditorPage(data) {
+  function renderEditorPage(data, { diagnosticsOpen = editorPage?.querySelector('[data-editor-diagnostics]')?.open } = {}) {
     if (!editorPage) {
       return;
     }
@@ -929,7 +922,10 @@ export function createEditorPageController(context = {}) {
         </div>
       </section>
 
-      ${renderEditorAutoRelatedDiagnostics(data.autoRelatedDiagnostics)}
+      <details class="editor-page-block editor-page-auto-related-block" data-editor-diagnostics${diagnosticsOpen ? ' open' : ''}>
+        <summary><h2>Автопохожие</h2></summary>
+        ${renderEditorAutoRelatedDiagnostics(data.autoRelatedDiagnostics)}
+      </details>
     `;
   }
 
@@ -952,6 +948,7 @@ export function createEditorPageController(context = {}) {
       return;
     }
 
+    const diagnosticsOpen = editorPage.querySelector('[data-editor-diagnostics]')?.open;
     if (!hasWarmStartedPageDom()) {
       renderEditorPageLoading();
     }
@@ -960,23 +957,39 @@ export function createEditorPageController(context = {}) {
     const isCurrent = () => loadVersion === editorLoadVersion && session.isCurrent() &&
       shouldUseAuthenticatedUi() && getIsAdmin();
 
+    const summary = fetchEditorCenterData();
+    let diagnosticsStarted = false;
+    async function loadDiagnostics() {
+      if (diagnosticsStarted || !isCurrent()) return;
+      diagnosticsStarted = true;
+      const [data, result] = await Promise.all([
+        summary,
+        fetchAdminAutoRelatedDiagnostics().catch(error => ({
+          error: error?.message || 'Не удалось загрузить диагностику автопохожих.'
+        }))
+      ]);
+      if (!isCurrent()) return;
+      data.autoRelatedDiagnostics = result;
+      const placeholder = editorPage.querySelector('[data-editor-diagnostics-loading]');
+      if (placeholder) placeholder.outerHTML = renderEditorAutoRelatedDiagnostics(result);
+    }
+
+    const startDiagnostics = () => void loadDiagnostics().catch(error => {
+      console.error('Ошибка отображения диагностики автопохожих:', error);
+    });
+    const loadOnOpen = event => {
+      if (!event.currentTarget.parentElement.open) startDiagnostics();
+    };
+    const diagnosticsToggle = '[data-editor-diagnostics] > summary';
+    editorPage.querySelector(diagnosticsToggle)?.addEventListener('click', loadOnOpen);
+
     try {
-      const summary = fetchEditorCenterData();
-      const diagnostics = fetchAdminAutoRelatedDiagnostics().catch(error => ({
-        error: error?.message || 'Не удалось загрузить диагностику автопохожих.'
-      }));
       const data = await summary;
       if (!isCurrent()) return;
-      renderEditorPage(data);
-
-      void diagnostics.then(result => {
-        if (!isCurrent()) return;
-        data.autoRelatedDiagnostics = result;
-        const placeholder = editorPage.querySelector('[data-editor-diagnostics-loading]');
-        if (placeholder) placeholder.outerHTML = renderEditorAutoRelatedDiagnostics(result);
-      }).catch(error => {
-        console.error('Ошибка отображения диагностики автопохожих:', error);
-      });
+      const currentDiagnosticsOpen = editorPage.querySelector('[data-editor-diagnostics]')?.open;
+      renderEditorPage(data, { diagnosticsOpen: currentDiagnosticsOpen ?? diagnosticsOpen });
+      editorPage.querySelector(diagnosticsToggle)?.addEventListener('click', loadOnOpen);
+      requestAnimationFrame(() => window.setTimeout(startDiagnostics, 0));
     } catch (error) {
       if (!isCurrent()) return;
       console.error('Ошибка загрузки центра редактора:', error);

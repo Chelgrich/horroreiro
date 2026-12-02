@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Start editor diagnostics after the summary is visible
+
+- Paint the editor summary before starting the auto-related request. The collapsed diagnostics section starts the same request immediately when opened early. Each load uses one request and updates only the diagnostics content. Refreshes and session changes ignore obsolete requests and results.
+
 ## 2026-12-02 — Start downloading the app and SDK in HTML
 
 - Hosted browser HTML emits script preloads for the immutable Supabase SDK and the current build of `app.js`. The existing loader consumes their exact URLs after env and CSS readiness, then executes the SDK before the app. A missing hint or different release reported by `/env` uses the loader's preload for the required URL.

@@ -272,6 +272,19 @@
   justify-content: space-between;
 }
 
+.editor-page-auto-related-block > summary{
+  cursor: pointer;
+}
+
+.editor-page-auto-related-block > summary h2{
+  display: inline;
+  font-size: var(--font-size-title-sm);
+}
+
+.editor-page-auto-related-block[open] > summary{
+  margin-bottom: 12px;
+}
+
 .editor-page-auto-related-header-actions{
   display: flex;
   justify-content: flex-end;
