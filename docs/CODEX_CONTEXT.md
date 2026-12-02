@@ -352,7 +352,14 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 ## Active Optimization Backlog
 
-Work through this backlog one contour per pass unless the user explicitly changes the order:
+Current performance priorities, in order:
+
+1. Use one SQL snapshot for the first 40 catalog rows and all catalog revisions. Validate the remainder against the same movie index revision.
+2. Reuse the versioned public catalog index across browser tabs. Keep viewer ratings and lists scoped to their session.
+3. Preload `app.js` and the Supabase SDK from the release hint in the document so they download alongside configuration and CSS. Preserve script execution order.
+4. Start editor recommendation diagnostics after the summary is visible or when opened. Measure the opportunity to aggregate diagnostics in SQL.
+
+Earlier optimization work:
 
 1. Movie detail orchestration: completed; keep route/load/init/similar/social/interactions/shell/user-state orchestration in lazy modules. `app.js` should remain a data/state bridge here, with only small maintenance cleanup expected.
 2. Movie editor: completed for the current optimization stage. Keep editor-specific draft/form/submit/poster/manual-similar/save logic in `movie-editor.js`; `app.js` should keep only the shared modal shell bridge, state assignment, Supabase callbacks, and page/cache/render callbacks.

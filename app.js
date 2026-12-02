@@ -10659,8 +10659,8 @@ function hasMovieEditorPayload(movie) {
   );
 }
 
-async function fetchCatalogIndexWithFirstPage(createQuery, indexRevision, onFirstPage) {
-  const first = await createQuery().range(0, CATALOG_PAGE_SIZE - 1);
+async function fetchCatalogIndexWithFirstPage(createQuery, indexRevision, onFirstPage, firstPage) {
+  const first = firstPage ? { data: firstPage, error: null } : await createQuery().range(0, CATALOG_PAGE_SIZE - 1);
   if (first.error) return first;
 
   onFirstPage(first.data);
@@ -10676,7 +10676,7 @@ async function fetchCatalogIndexWithFirstPage(createQuery, indexRevision, onFirs
   return { data, error: null };
 }
 
-async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = 'catalog', indexRevision = null, onFirstPage = null } = {}) {
+async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = 'catalog', indexRevision = null, onFirstPage = null, firstPage = null } = {}) {
   const select = getMovieSelectByPurpose(purpose);
   const createQuery = (selectQuery, newestFirst = false) => {
     let query = supabaseClient.from('movies').select(selectQuery);
@@ -10690,7 +10690,7 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
       .order('id', { ascending: true }));
   };
   const splitResult = onFirstPage && await runMovieSelectWithOptionalColumns(
-    selectQuery => fetchCatalogIndexWithFirstPage(() => createQuery(selectQuery, true), indexRevision, onFirstPage),
+    selectQuery => fetchCatalogIndexWithFirstPage(() => createQuery(selectQuery, true), indexRevision, onFirstPage, firstPage),
     select
   );
   const { data, error } = splitResult?.data ? splitResult : await runMovieSelectWithOptionalColumns(
@@ -10722,6 +10722,20 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
   return true;
 }
 
+async function readCatalogFirstPage() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2400);
+  try {
+    const { data, error } = await supabaseClient.rpc('get_catalog_first_page', {}, { get: true })
+      .retry(false).abortSignal(controller.signal);
+    return !controller.signal.aborted && !error && data?.movie_index && Array.isArray(data.movies) ? data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readCatalogRevisions(previousMovieIndex = null) {
   const args = previousMovieIndex ? { p_movie_index: previousMovieIndex } : {};
   let revisions = null;
@@ -10751,7 +10765,7 @@ async function readCatalogRevisions(previousMovieIndex = null) {
   return revisions;
 }
 
-async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, onFirstPage }) {
+async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, onFirstPage, firstPage }) {
   const indexRevision = revisions?.movie_index;
   const previousRevision = catalogMovieIndexRevision;
   if (allowRevisionReuse && indexRevision && indexRevision === previousRevision) return null;
@@ -10779,7 +10793,7 @@ async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, pres
     }
   }
 
-  await fetchMovies({ indexRevision, preserveExistingCatalogOnError, onFirstPage });
+  await fetchMovies({ indexRevision, preserveExistingCatalogOnError, onFirstPage, firstPage });
   return null;
 }
 
@@ -11419,8 +11433,9 @@ async function reloadCatalogData({
     renderMoviesSkeleton(getCatalogSkeletonCardsCount());
   }
 
-  // Capture revisions before reading rows so a concurrent commit cannot mark old data as fresh.
-  const revisions = await (catalogRevisionsRequest ?? readCatalogRevisions(allowRevisionReuse ? catalogMovieIndexRevision : null));
+  const firstPageSnapshot = onFirstPage ? await readCatalogFirstPage() : null;
+  // The combined response captures the rows and all versions in one SQL snapshot.
+  const revisions = firstPageSnapshot ?? await (catalogRevisionsRequest ?? readCatalogRevisions(allowRevisionReuse ? catalogMovieIndexRevision : null));
   const canReuse = (revision, saved) => allowRevisionReuse && Boolean(revision) && revision === saved;
   const reuseRatings = canReuse(revisions?.ratings, catalogRatingSummaryRevision);
   const reuseReviews = canReuse(revisions?.reviews, catalogReviewSummaryRevision);
@@ -11428,6 +11443,7 @@ async function reloadCatalogData({
     revalidateCatalogMovieIndex(revisions, {
       allowRevisionReuse,
       onFirstPage,
+      firstPage: firstPageSnapshot?.movies,
       preserveExistingCatalogOnError: shouldPreserveExistingCatalogOnMovieLoadError
     }),
     deferRatingStats || reuseRatings ? null : fetchMovieRatingStats(revisions?.ratings),
@@ -11452,6 +11468,7 @@ async function reloadCatalogData({
   if (shouldAwaitCatalogUserState || !shouldUseAuthenticatedUi()) {
     return {
       updatedMovieIds,
+      revisions,
       canSkipUnchangedCards,
       didAwaitUserState: true
     };
@@ -11463,6 +11480,7 @@ async function reloadCatalogData({
 
   return {
     updatedMovieIds,
+    revisions,
     canSkipUnchangedCards,
     didAwaitUserState: false
   };
@@ -15581,8 +15599,12 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   const catalogUrlStateToolsReady = loadCatalogUrlStateTools();
   const catalogPresetToolsReady = loadCatalogPresetTools();
   const catalogReturnCacheToolsReady = loadCatalogReturnCacheTools();
-  const catalogSessionSnapshotReady = catalogReturnCacheToolsReady.then(() => readCatalogSessionSnapshot());
-  const catalogRevisionsRequest = catalogSessionSnapshotReady.then(snapshot => readCatalogRevisions(snapshot?.movieIndexRevision));
+  let catalogRevisionsRequest = null;
+  const catalogSessionSnapshotReady = catalogReturnCacheToolsReady.then(() => {
+    const snapshot = readCatalogSessionSnapshot();
+    if (snapshot) catalogRevisionsRequest = readCatalogRevisions(snapshot.movieIndexRevision);
+    return snapshot;
+  });
   await Promise.all([
     catalogCardControllerReady,
     catalogRenderControllerReady,
@@ -15801,7 +15823,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
       ? new Promise(resolve => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
       : null;
     if (deferReviewSummary) {
-      afterFirstRender.then(async () => loadDeferredInitialCatalogReviewSummary((await catalogRevisionsRequest)?.reviews))
+      afterFirstRender.then(() => loadDeferredInitialCatalogReviewSummary(catalogLoadState.revisions?.reviews))
         .catch(error => console.error('Ошибка фонового обновления сводки рецензий:', error));
     }
 
@@ -15811,7 +15833,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     }
 
     ratingLoad.ready = afterFirstRender
-      .then(async () => ratingLoad.isCurrent() && fetchMovieRatingStats((await catalogRevisionsRequest)?.ratings))
+      .then(() => ratingLoad.isCurrent() && fetchMovieRatingStats(catalogLoadState.revisions?.ratings))
       .catch(error => {
         console.error('Ошибка фоновой загрузки статистики оценок:', error);
       })

@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Return the first catalog page with its revision
+
+- The default cold catalog uses a single RPC for the first 40 cards and the movie, rating, and review revisions. The rest of the catalog retains the post-read revision check before it becomes a reusable snapshot. Failed or unavailable RPCs use the existing startup reads.
+
 ## 2026-12-02 — Redirect former movie URLs
 
 - Reserve each movie URL in Supabase when it is first used. Old movie and preview image addresses return a permanent redirect to the current URL. The editor updates the open detail URL after saving a slug change.

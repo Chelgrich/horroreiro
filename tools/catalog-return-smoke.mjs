@@ -48,6 +48,15 @@ currentRevision = 'changed';
 resolveRemainder({ data: lastPage, error: null });
 assert.equal((await editedSplit).data, null, 'A changed revision must force a normal index read');
 
+currentRevision = 'same';
+ranges.length = 0;
+const combinedSplit = splitScope.fetchCatalogIndexWithFirstPage(createSplitQuery, 'same', rows => firstPageStates.push(rows), firstPage);
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(ranges, [[40, 1039]], 'The combined response must not be read again');
+assert.equal(firstPageStates.at(-1), firstPage);
+resolveRemainder({ data: lastPage, error: null });
+assert.deepEqual((await combinedSplit).data, [...firstPage, ...lastPage]);
+
 // Cold date-sorted data should settle while the rating request is still outstanding.
 let completeStats;
 let statsReads = 0;
@@ -63,15 +72,18 @@ let revisionTimeouts = 0;
 const revisionReads = [];
 const revisionEvents = [];
 let revisionResponse = { data: { movie_index: 'first', ratings: 'rating-1', reviews: 'review-1' } };
+let firstPageResponse = null;
 const initialLoadSandbox = vm.createContext({
   container: { querySelector: () => null }, moviesLoadedSuccessfully: false, shouldFadeCatalogAfterSkeleton: false,
   currentUser: null, catalogMovieIndexRevision: null, AbortController,
   setTimeout(callback, ms) {
+    if (ms === 2400) return setTimeout(callback, ms);
     assert.equal(ms, 1200);
     assert.equal(revisionTimeout, undefined);
     return revisionTimeout = callback;
   },
   clearTimeout(callback) {
+    if (callback !== revisionTimeout && typeof callback !== 'function') return clearTimeout(callback);
     assert.equal(callback, revisionTimeout);
     revisionTimeout = undefined;
   },
@@ -86,6 +98,10 @@ const initialLoadSandbox = vm.createContext({
   },
   loadCatalogPageMovieLinks: () => { linkReads += 1; },
   supabaseClient: { rpc(name, args, options) {
+    if (name === 'get_catalog_first_page') {
+      assert.equal(options.get, true);
+      return { retry: () => ({ abortSignal: () => Promise.resolve({ data: firstPageResponse }) }) };
+    }
     assert.equal(name, 'get_catalog_revisions');
     assert.equal(options.get, true);
     const query = {
@@ -111,9 +127,10 @@ const initialLoadSandbox = vm.createContext({
   catalogMovieLinksById: new Map([['edited', 'old'], ['neighbor', 'keep']]),
   moviePosterImagesByMovieId: new Map(), moviePosterImagesLoadedByMovieId: new Set(),
   moviePosterImagesLoadPromisesByMovieId: new Map(), rebuildCatalogMovieMeta() {}, markCatalogDataChanged() {},
-  fetchMovies: async ({ indexRevision = null }) => {
+  fetchMovies: async ({ indexRevision = null, firstPage, onFirstPage }) => {
     movieReads.push(indexRevision);
     initialLoadSandbox.catalogMovieIndexRevision = indexRevision;
+    if (firstPage) onFirstPage(firstPage);
   },
   fetchCatalogReviewSummary: async (revision = null) => {
     reviewReads += 1;
@@ -129,7 +146,7 @@ const initialLoadSandbox = vm.createContext({
   shouldAwaitUserStateForCatalogLoad: () => false, shouldUseAuthenticatedUi: () => false,
   fetchCatalogUserState: async () => {}, refreshDynamicFilterOptions() {}, persistCatalogSessionSnapshot() {}
 });
-for (const name of ['readCatalogRevisions', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks']) {
+for (const name of ['readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks']) {
   vm.runInContext(functionSource(name), initialLoadSandbox);
 }
 initialLoadSandbox.scheduleCatalogPageMovieLinks();
@@ -209,6 +226,20 @@ const eventsBeforeDoubleTimeout = revisionEvents.length;
 assert.equal(await initialLoadSandbox.readCatalogRevisions(), null);
 assert.deepEqual(revisionReads.map(({ signal }) => signal.aborted), [true, true], 'Stop after two timeouts');
 assert.deepEqual(revisionEvents.slice(eventsBeforeDoubleTimeout), [[['no_saved_revision', 'double_timeout']]]);
+
+const firstPageReadCount = revisionReads.length;
+firstPageResponse = { movie_index: 'combined', ratings: 'rating-3', reviews: 'review-3', movies: firstPage };
+const combinedLoad = await initialLoadSandbox.reloadCatalogData({
+  onFirstPage: rows => firstPageStates.push(rows), deferRatingStats: true, deferReviewSummary: true
+});
+assert.equal(revisionReads.length, firstPageReadCount, 'Successful cold startup skips the separate initial revision RPC');
+assert.equal(movieReads.at(-1), 'combined');
+assert.equal(firstPageStates.at(-1), firstPage);
+assert.equal(combinedLoad.revisions.ratings, 'rating-3');
+
+firstPageResponse = null;
+await initialLoadSandbox.reloadCatalogData({ onFirstPage() {}, deferRatingStats: true, deferReviewSummary: true });
+assert.equal(revisionReads.length, firstPageReadCount + 1, 'An unavailable combined RPC uses the regular revision check');
 
 const linkCacheSandbox = vm.createContext({
   allMovies: [{ id: 'linked' }, { id: 'empty' }, { id: 'failed' }, { id: 'pending' }],
