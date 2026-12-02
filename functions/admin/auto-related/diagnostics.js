@@ -60,19 +60,6 @@ function getMovieLabel(movie) {
   return `${title}${year}`;
 }
 
-function getConfidenceOrder(confidence) {
-  const normalizedConfidence = String(confidence || '').trim().toLowerCase();
-  const orderMap = {
-    fallback: 0,
-    low: 1,
-    normal: 2,
-    strong: 3,
-    manual: 4
-  };
-
-  return orderMap[normalizedConfidence] ?? 99;
-}
-
 function getMoviePath(movie) {
   const slug = String(movie?.slug || '').trim();
 
@@ -129,14 +116,6 @@ function getPairKey(sourceMovieId, targetMovieId) {
   return `${sourceMovieId}->${targetMovieId}`;
 }
 
-function getUndirectedPairKey(firstMovieId, secondMovieId) {
-  return [String(firstMovieId), String(secondMovieId)].sort().join('<->');
-}
-
-function incrementCount(map, key, amount = 1) {
-  map.set(key, (map.get(key) || 0) + amount);
-}
-
 function formatEvidenceSummary(evidenceRows = [], sourceMovieId, targetMovieId) {
   const directRows = [];
   const reverseRows = [];
@@ -169,18 +148,6 @@ function formatEvidenceSummary(evidenceRows = [], sourceMovieId, targetMovieId) 
   };
 }
 
-function getRelatedCountBucket(count) {
-  if (count === 0) {
-    return 'zero';
-  }
-
-  if (count <= 3) {
-    return 'oneToThree';
-  }
-
-  return 'fourPlus';
-}
-
 function buildMovieSummary(movie, relatedCount, syncState) {
   const timestamp = getSyncStateTimestamp(syncState);
   const lastSuccessTimestamp = Date.parse(syncState?.recommendations_last_success_at || '');
@@ -204,11 +171,12 @@ function buildMovieSummary(movie, relatedCount, syncState) {
 }
 
 function buildDiagnosticsPayload({
-  evidenceRows,
+  evidenceRowsForReview,
   movieRows,
-  overrideRows = [],
-  relatedRows,
-  syncStateRows
+  overrideRows,
+  summary,
+  syncStateRows,
+  weakPairs
 }) {
   const moviesById = new Map(movieRows.map(movie => [String(movie.id), movie]));
   const syncStateByMovieId = new Map(syncStateRows.map(row => [String(row.movie_id), row]));
@@ -217,70 +185,9 @@ function buildDiagnosticsPayload({
       .filter(row => row?.movie_id && row?.related_movie_id && row?.action)
       .map(row => [getPairKey(String(row.movie_id), String(row.related_movie_id)), row])
   );
-  const relatedRowsByMovieId = new Map();
-  const evidenceByDirectedPair = new Map();
-  const relatedConfidenceCounts = new Map();
-  const relatedCountDistribution = {
-    fourPlus: 0,
-    oneToThree: 0,
-    zero: 0
-  };
-
-  relatedRows.forEach(row => {
-    if (!row?.movie_id || !row?.related_movie_id) {
-      return;
-    }
-
-    const movieId = String(row.movie_id);
-
-    if (!relatedRowsByMovieId.has(movieId)) {
-      relatedRowsByMovieId.set(movieId, []);
-    }
-
-    relatedRowsByMovieId.get(movieId).push(row);
-
-    if (row.confidence) {
-      incrementCount(relatedConfidenceCounts, String(row.confidence));
-    }
-  });
-
-  evidenceRows.forEach(row => {
-    if (!row?.source_movie_id || !row?.target_movie_id || !row?.provider) {
-      return;
-    }
-
-    const key = getPairKey(String(row.source_movie_id), String(row.target_movie_id));
-
-    if (!evidenceByDirectedPair.has(key)) {
-      evidenceByDirectedPair.set(key, new Set());
-    }
-
-    evidenceByDirectedPair.get(key).add(String(row.provider));
-  });
-
-  const bothProvidersDirectedPairs = [...evidenceByDirectedPair.values()]
-    .filter(providers => providers.size >= 2)
-    .length;
-  const reciprocalPairs = new Set();
-
-  evidenceByDirectedPair.forEach((providers, key) => {
-    const [sourceMovieId, targetMovieId] = key.split('->');
-    const reverseKey = getPairKey(targetMovieId, sourceMovieId);
-
-    if (evidenceByDirectedPair.has(reverseKey)) {
-      reciprocalPairs.add(getUndirectedPairKey(sourceMovieId, targetMovieId));
-    }
-  });
 
   const lowCoverageMovies = movieRows
-    .map(movie => {
-      const movieId = String(movie.id);
-      const relatedCount = (relatedRowsByMovieId.get(movieId) || []).length;
-
-      relatedCountDistribution[getRelatedCountBucket(relatedCount)] += 1;
-
-      return buildMovieSummary(movie, relatedCount, syncStateByMovieId.get(movieId));
-    })
+    .map(movie => buildMovieSummary(movie, movie.related_count, syncStateByMovieId.get(String(movie.id))))
     .filter(item => item.relatedCount < 4 || item.syncError)
     .sort((firstItem, secondItem) => (
       Number(Boolean(secondItem.syncError)) - Number(Boolean(firstItem.syncError)) ||
@@ -289,15 +196,7 @@ function buildDiagnosticsPayload({
     ))
     .slice(0, 24);
 
-  const diagnosticPairs = relatedRows
-    .filter(row => moviesById.has(String(row?.movie_id)) && moviesById.has(String(row?.related_movie_id)))
-    .slice()
-    .sort((firstRow, secondRow) => (
-      getConfidenceOrder(firstRow.confidence) - getConfidenceOrder(secondRow.confidence) ||
-      Number(firstRow.score || 0) - Number(secondRow.score || 0) ||
-      Number(firstRow.position || 0) - Number(secondRow.position || 0)
-    ))
-    .slice(0, 24)
+  const diagnosticPairs = weakPairs
     .map(row => {
       const sourceMovieId = String(row.movie_id);
       const targetMovieId = String(row.related_movie_id);
@@ -307,7 +206,7 @@ function buildDiagnosticsPayload({
 
       return {
         confidence: row.confidence || '',
-        evidence: formatEvidenceSummary(evidenceRows, sourceMovieId, targetMovieId),
+        evidence: formatEvidenceSummary(evidenceRowsForReview, sourceMovieId, targetMovieId),
         overrideAction: override?.action || '',
         position: Number(row.position || 0),
         score: Number(row.score || 0),
@@ -346,7 +245,7 @@ function buildDiagnosticsPayload({
 
       return {
         confidence: 'hidden',
-        evidence: formatEvidenceSummary(evidenceRows, sourceMovieId, targetMovieId),
+        evidence: formatEvidenceSummary(evidenceRowsForReview, sourceMovieId, targetMovieId),
         overrideAction: 'hide',
         position: null,
         score: null,
@@ -363,21 +262,6 @@ function buildDiagnosticsPayload({
       };
     });
 
-  const syncedMovieIds = new Set(
-    syncStateRows
-      .filter(row => row?.recommendations_last_synced_at || row?.recommendations_last_success_at)
-      .map(row => String(row.movie_id))
-  );
-  const successfulMovieIds = new Set(
-    syncStateRows
-      .filter(row => row?.recommendations_last_success_at)
-      .map(row => String(row.movie_id))
-  );
-  const failedSyncStates = syncStateRows.filter(row => row?.recommendations_last_error);
-  const averageRelatedCount = movieRows.length
-    ? relatedRows.length / movieRows.length
-    : 0;
-
   return {
     capabilities: {
       canRunProviderSync: CAN_RUN_PROVIDER_SYNC
@@ -386,28 +270,9 @@ function buildDiagnosticsPayload({
     hiddenPairs,
     lowCoverageMovies,
     summary: {
-      averageRelatedCount,
-      bothProvidersDirectedPairs,
-      evidenceRows: evidenceRows.length,
-      failedSyncStates: failedSyncStates.length,
-      movies: movieRows.length,
-      moviesNeverSynced: Math.max(0, movieRows.length - syncedMovieIds.size),
-      moviesSynced: syncedMovieIds.size,
-      moviesSyncedSuccessfully: successfulMovieIds.size,
-      reciprocalPairs: reciprocalPairs.size,
-      recommendationOverrides: overrideRows.length,
-      recommendationOverridesByAction: Object.fromEntries(
-        [...(overrideRows || []).reduce((map, row) => {
-          if (row?.action) {
-            incrementCount(map, String(row.action));
-          }
-
-          return map;
-        }, new Map()).entries()].sort()
-      ),
-      relatedConfidenceCounts: Object.fromEntries([...relatedConfidenceCounts.entries()].sort()),
-      relatedDistribution: relatedCountDistribution,
-      relatedRows: relatedRows.length
+      ...summary,
+      averageRelatedCount: summary.movies ? summary.relatedRows / summary.movies : 0,
+      moviesNeverSynced: Math.max(0, summary.movies - summary.moviesSynced)
     },
     updatedAt: new Date().toISOString()
   };
@@ -447,29 +312,10 @@ export async function onRequestGet(context) {
   try {
     const config = readAutoRelatedConfig(env);
     const adapter = createSupabaseAutoRelatedAdapter(config);
-    const [
-      movieRows,
-      syncStateRows,
-      evidenceRows,
-      overrideRows,
-      relatedRows
-    ] = await Promise.all([
-      adapter.fetchMovieMatchRows(),
-      adapter.fetchRecommendationSyncStates(),
-      adapter.fetchAllRecommendationEvidenceRows(),
-      adapter.fetchAllRecommendationOverrides(),
-      adapter.fetchAllRelatedRows()
-    ]);
-
+    const diagnostics = await adapter.request('rpc/get_auto_related_diagnostics');
     return jsonResponse(200, {
       ok: true,
-      result: buildDiagnosticsPayload({
-        evidenceRows,
-        movieRows,
-        overrideRows,
-        relatedRows,
-        syncStateRows
-      })
+      result: buildDiagnosticsPayload(diagnostics)
     });
   } catch (error) {
     console.error('Admin auto-related diagnostics failed:', error);

@@ -357,7 +357,7 @@ Current performance priorities, in order:
 1. Completed. Use one SQL snapshot for the first 40 catalog rows and all catalog revisions, then validate the remainder against the same index version.
 2. Completed. `catalog-return-cache.js` stores the compact public index in one origin-scoped Cache Storage entry. A new tab validates the revision before reuse. Viewer ratings and lists stay scoped to their session.
 3. Completed. Preload `app.js` and the Supabase SDK from the release hint in the document so they download alongside configuration and CSS. The loader preserves script execution order.
-4. Completed. Start editor recommendation diagnostics after the summary is visible or when the block opens. Assess SQL aggregation of diagnostics separately.
+4. Completed. Start editor recommendation diagnostics after the summary is visible or when the block opens. Fetch the counts and review inputs from one server-only SQL snapshot.
 
 Earlier optimization work:
 

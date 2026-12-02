@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-02 — Aggregate auto-related diagnostics in PostgreSQL
+
+- Replace paginated reads of the full recommendation and movie data with one service-role RPC. PostgreSQL counts coverage and evidence, selects the weakest pairs and reads only the inputs needed for review. The handler retains Russian title ordering, the existing response fields and the viewer's administrator check.
+
 ## 2026-12-02 — Start editor diagnostics after the summary is visible
 
 - Paint the editor summary before starting the auto-related request. The collapsed diagnostics section starts the same request immediately when opened early. Each load uses one request and updates only the diagnostics content. Refreshes and session changes ignore obsolete requests and results.

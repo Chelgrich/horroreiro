@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { onRequestGet as requestDiagnostics } from '../functions/admin/auto-related/diagnostics.js';
 
 import { readAutoRelatedConfig } from './auto-related/config.mjs';
 import { fetchJsonWithRetry } from './auto-related/http-client.mjs';
@@ -887,5 +888,37 @@ checkRelatedScoring();
 await checkSingleMovieSyncRunner();
 await checkBatchSyncRunner();
 await checkCoverageReport();
+
+const originalFetch = globalThis.fetch;
+const diagnosticReads = [];
+try {
+  globalThis.fetch = async (url, opts) => {
+    const path = new URL(url).pathname;
+    diagnosticReads.push(path);
+    if (path === '/auth/v1/user') return Response.json({ id: 'editor' });
+    if (path === '/rest/v1/rpc/is_admin') return Response.json(true);
+    assert.equal(path, '/rest/v1/rpc/get_auto_related_diagnostics');
+    assert.equal(opts.headers.Authorization, 'Bearer server-fixture');
+    return Response.json({
+      movieRows: [{ id: 'a', title: 'A', related_count: 0 }, { id: 'b', title: 'B', related_count: 0 }],
+      syncStateRows: [],
+      overrideRows: [{ movie_id: 'a', related_movie_id: 'b', action: 'hide' }],
+      weakPairs: [],
+      evidenceRowsForReview: [{ source_movie_id: 'b', target_movie_id: 'a', provider: 'trakt_related', provider_rank: 2 }],
+      summary: { movies: 2, relatedRows: 0, moviesSynced: 0 }
+    });
+  };
+  const response = await requestDiagnostics({
+    env: { SUPABASE_URL: 'https://fixture.invalid', SUPABASE_ANON_KEY: 'anon-fixture', SUPABASE_SERVICE_ROLE_KEY: 'server-fixture' },
+    request: new Request('https://site.invalid/admin/auto-related/diagnostics', { headers: { Authorization: 'Bearer viewer-fixture' } })
+  });
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  assert.equal(result.summary.moviesNeverSynced, 2);
+  assert.deepEqual(result.hiddenPairs[0].evidence, { direct: [], reverse: [{ provider: 'trakt_related', rank: 2 }] });
+  assert.deepEqual(diagnosticReads, ['/auth/v1/user', '/rest/v1/rpc/is_admin', '/rest/v1/rpc/get_auto_related_diagnostics']);
+} finally {
+  globalThis.fetch = originalFetch;
+}
 
 console.log('Auto-related provider smoke passed.');
