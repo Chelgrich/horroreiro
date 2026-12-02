@@ -95,7 +95,7 @@ export function createAccountHeaderController({
     link.removeAttribute('aria-current');
   }
 
-  function sync({ userId, isAdmin, showAddMovie, displayName, avatarUrl, unreadCount, settingsOpen, ready }) {
+  function sync({ userId, isAdmin, hasAdminRole = isAdmin, showAddMovie, displayName, avatarUrl, unreadCount, settingsOpen, ready }) {
     if (viewerId !== userId || userId === null) close();
     viewerId = userId;
     syncUnreadTimer();
@@ -113,7 +113,8 @@ export function createAccountHeaderController({
     if (nameText) nameText.textContent = signedIn ? displayName : '';
     for (const [link, href] of menuLinks) {
       if (!link) continue;
-      const visible = signedIn && (link.dataset.adminOnlyMenuItem !== 'true' || isAdmin);
+      const allowed = link.dataset.adminMfaEntry === 'true' ? hasAdminRole : isAdmin;
+      const visible = signedIn && (link.dataset.adminOnlyMenuItem !== 'true' || allowed);
       syncLink(link, visible ? href() : '', visible);
     }
     for (const { element } of Object.values(actionButtons)) {

@@ -27,7 +27,7 @@ begin
       raise exception 'Ordinary user saved a movie';
     exception when insufficient_privilege then null;
     end;
-    perform set_config('request.jwt.claims',jsonb_build_object('sub',admin_id,'role','authenticated')::text,true);
+    perform set_config('request.jwt.claims',jsonb_build_object('sub',admin_id,'role','authenticated','aal','aal2')::text,true);
     perform public.horroreiro_save_movie(similar_id,jsonb_build_object('title','Atomic peer','slug',similar_id::text),
       '{"genres":[],"countries":[],"posters":[],"similar":[]}',true);
     result := public.horroreiro_save_movie(movie_id_value,jsonb_build_object(

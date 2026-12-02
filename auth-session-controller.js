@@ -94,7 +94,8 @@ export function createAuthSessionController(context) {
         }
         return;
       }
-      if ((session?.user?.id ?? null) === (getCurrentUser()?.id ?? null) && event !== 'SIGNED_OUT') return;
+      const didVerifyMfa = event === 'MFA_CHALLENGE_VERIFIED';
+      if ((session?.user?.id ?? null) === (getCurrentUser()?.id ?? null) && event !== 'SIGNED_OUT' && !didVerifyMfa) return;
       const version = ++generation;
       setCurrentSessionUser(session?.user ?? null);
       // Keep API calls outside the SDK's synchronous auth event callback.

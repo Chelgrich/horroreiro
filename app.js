@@ -1451,11 +1451,13 @@ async function runNotificationTestSuite() {
 let editorPageControllerPromise = null;
 let editorPageController = null;
 
-function getEditorPageControllerContext() {
+function getEditorPageControllerContext(syncEditorMfa) {
   return {
     editorPage,
     getCurrentUser: () => currentUser,
     getIsAdmin: () => isAdmin,
+    hasAdminRole: () => currentUserRole === 'admin',
+    syncEditorMfa,
     captureSession: () => getAuthSessionController().captureSession(),
     hasWarmStartedPageDom: hasWarmStartedSecondaryPageDom,
     shouldUseAuthenticatedUi,
@@ -1490,7 +1492,13 @@ async function loadEditorPageController() {
   if (!editorPageControllerPromise) {
     editorPageControllerPromise = import(getLazyFeatureModuleUrl('editor-page.js'))
       .then(module => {
-        editorPageController = module.createEditorPageController(getEditorPageControllerContext());
+        const syncEditorMfa = module.bindEditorMfa({
+          mfa: supabaseClient.auth.mfa,
+          captureAuthSession: () => getAuthSessionController().captureAuthSession(),
+          canManageMfa: () => shouldUseAuthenticatedUi() && currentUserRole === 'admin',
+          withAuthRequestTimeout
+        });
+        editorPageController = module.createEditorPageController(getEditorPageControllerContext(syncEditorMfa));
         return editorPageController;
       })
       .catch(error => {
@@ -7449,7 +7457,7 @@ async function loadCurrentUserRole() {
   if (!currentUser) {
     currentUserRole = null;
     currentUserProfile = null;
-    updateAdminStatus();
+    isAdmin = false;
     return;
   }
 
@@ -7463,18 +7471,18 @@ async function loadCurrentUserRole() {
     currentUserProfile = data || null;
     rememberMoviePosterPreference();
     actions.cachePublicProfileRows([{ id: viewerId, ...(data || {}) }]);
+    isAdmin = false;
+    if (currentUserRole === 'admin') {
+      const { data: allowed, error } = await withAuthRequestTimeout(supabaseClient.rpc('is_admin'), 'Не удалось проверить права администратора.');
+      if (!isCurrent() || currentUser?.id !== viewerId) return;
+      if (error) throw error;
+      isAdmin = allowed === true;
+    }
   } catch (error) {
     if (!isCurrent() || currentUser?.id !== viewerId) return;
     console.error('Ошибка loadCurrentUserRole:', error);
-    currentUserRole = null;
-    currentUserProfile = null;
+    isAdmin = false;
   }
-
-  updateAdminStatus();
-}
-
-function updateAdminStatus() {
-  isAdmin = Boolean(currentUser && currentUserRole === 'admin');
 }
 
 function shouldUseAuthenticatedUi() {
@@ -7756,6 +7764,7 @@ function syncAccountHeader({ ready = true } = {}) {
   accountHeaderController.sync({
     userId: signedIn ? currentUser.id : null,
     isAdmin,
+    hasAdminRole: currentUserRole === 'admin',
     showAddMovie: signedIn && isAdmin && isCatalogPage(),
     displayName: signedIn ? getCurrentDisplayName() : '',
     avatarUrl: signedIn ? getPublicProfileAvatarUrl(currentUserProfile) : '',
@@ -12701,9 +12710,10 @@ function setCurrentSessionUser(user) {
     profileFollowActions?.resetCurrentUserFollows();
     currentUserRole = null;
     currentUserProfile = null;
+    isAdmin = false;
   }
   currentUser = user ?? null;
-  updateAdminStatus();
+  if (didChangeViewer) editorPageController?.syncEditorMfa();
   profileSettingsController?.syncAuthState();
   if (didChangeViewer) {
     syncAccountHeader({ ready: false });

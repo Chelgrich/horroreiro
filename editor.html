@@ -50,6 +50,24 @@
       <a href="/" class="secondary-button user-page-back-link"><span class="back-link-arrow" aria-hidden="true">←</span><span>Назад в каталог</span></a>
       <h1 class="editor-page-main-title">Центр редактора</h1>
 
+      <section id="editorMfa" class="editor-page-block ym-hide-content" aria-labelledby="editorMfaTitle" hidden>
+        <h2 id="editorMfaTitle">Двухфакторная защита администратора</h2>
+        <button id="editorMfaStart" type="button" class="secondary-button">Настроить или подтвердить вход</button>
+        <div id="editorMfaSetup" hidden>
+          <p>Отсканируйте QR-код в приложении-аутентификаторе или добавьте ключ вручную.</p>
+          <img id="editorMfaQr" alt="QR-код для приложения-аутентификатора" width="192" height="192" hidden>
+          <p><code id="editorMfaSecret"></code></p>
+        </div>
+        <form id="editorMfaForm" class="ym-disable-submit" method="post" hidden>
+          <div class="form-row">
+            <label for="editorMfaCode">Шестизначный код</label>
+            <input id="editorMfaCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+          </div>
+          <button type="submit" class="secondary-button">Подтвердить</button>
+        </form>
+        <p id="editorMfaStatus" role="status"></p>
+      </section>
+
       <div class="secondary-page-skeleton editor-page-content-shell" role="status" aria-label="Загрузка центра редактора">
         <div aria-hidden="true">
           <div class="editor-page-toolbar">

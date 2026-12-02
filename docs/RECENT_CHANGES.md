@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-02 — Prepare and enforce administrator MFA in stages
+
+- The editor center offers administrator TOTP enrollment and verification. It keeps setup material on the current editor page and clears it after verification, on page exit or on session replacement. Admin menus and protected service-role routes consult `public.is_admin()` with the active user's session.
+- `tools/admin-mfa-prepare.sql` brings direct role guards in RLS and the notification-test RPC under the same authorization function. It restricts poster Storage writes to administrators. `tools/admin-mfa-enable.sql` enables the AAL2 requirement only after every administrator has a verified factor.
+
 ## 2026-12-02 — Exclude authentication returns and forms from analytics
 
 - Catalog and movie HTML skip Metrica on documents opened with Auth callback parameters, omit URL fragments on ordinary visits, and drop referrers containing callback parameters. The no-JavaScript counter pixel sends no referrer. Confirmation and recovery visits are no longer counted by the JavaScript counter.

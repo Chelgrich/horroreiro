@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { createEditorPageController } from '../editor-page.js';
+import { bindEditorMfa, createEditorPageController } from '../editor-page.js';
 
 globalThis.document = { title: '' };
 
@@ -63,5 +63,40 @@ diagnostics[3].reject(new Error('signed out'));
 await setImmediate();
 assert.match(editorPage.html, /data-editor-action="login"/);
 assert.match(slot.outerHTML, /editor-page-auto-related-summary-grid/, 'Late diagnostics must be ignored after sign-out');
+
+const elements = new Map();
+function element(id) {
+  if (!elements.has(id)) elements.set(id, { hidden: true, events: {}, focus() {},
+    addEventListener(name, callback) { this.events[name] = callback; },
+    removeAttribute(name) { delete this[name]; }, querySelector: () => element('submit') });
+  return elements.get(id);
+}
+globalThis.document = { getElementById: element };
+globalThis.window = element('window');
+let allowed = true;
+const calls = [];
+const sync = bindEditorMfa({
+  mfa: {
+    listFactors: async () => ({ data: { totp: [] } }),
+    enroll: async () => ({ data: { id: 'factor', totp: { secret: 'fixture-secret' } } }),
+    challengeAndVerify: async args => { calls.push(args); return { data: {} }; }
+  },
+  captureAuthSession: () => ({ isCurrent: () => allowed }),
+  canManageMfa: () => allowed,
+  withAuthRequestTimeout: promise => promise
+});
+sync();
+assert.equal(element('editorMfa').hidden, false);
+await element('editorMfaStart').events.click();
+assert.equal(element('editorMfaSecret').textContent, 'fixture-secret');
+element('editorMfaCode').value = '123456';
+await element('editorMfaForm').events.submit({ preventDefault() {} });
+assert.deepEqual(calls, [{ factorId: 'factor', code: '123456' }]);
+assert.equal(element('editorMfaSecret').textContent, '');
+await element('editorMfaStart').events.click();
+allowed = false;
+sync();
+assert.equal(element('editorMfa').hidden, true);
+assert.equal(element('editorMfaSecret').textContent, '');
 
 console.log('Editor page smoke passed.');

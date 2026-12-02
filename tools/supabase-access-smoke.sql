@@ -80,7 +80,7 @@ begin
       end;
     end loop;
 
-    perform set_config('request.jwt.claims', jsonb_build_object('sub', admin_id, 'role', 'authenticated')::text, true);
+    perform set_config('request.jwt.claims', jsonb_build_object('sub', admin_id, 'role', 'authenticated', 'aal', 'aal2')::text, true);
     assert public.is_admin(), 'Admin role lookup is unavailable';
     insert into public.genres (name) values ('__access_smoke_' || gen_random_uuid()::text) returning id into test_genre_id;
     insert into public.countries (name) values ('__access_smoke_' || gen_random_uuid()::text) returning id into test_country_id;
@@ -129,7 +129,7 @@ begin
     get diagnostics affected = row_count;
     assert affected = 0, 'Ordinary user can delete movie countries';
 
-    perform set_config('request.jwt.claims', jsonb_build_object('sub', admin_id, 'role', 'authenticated')::text, true);
+    perform set_config('request.jwt.claims', jsonb_build_object('sub', admin_id, 'role', 'authenticated', 'aal', 'aal2')::text, true);
     update public.movie_genres set position = position where movie_genres.genre_id = test_genre_id;
     get diagnostics affected = row_count;
     assert affected = 1, 'Admin movie genre update is denied';

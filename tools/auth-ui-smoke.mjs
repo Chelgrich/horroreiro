@@ -2,6 +2,30 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { createAuthUiController } from '../auth-ui-controller.js';
+import { authorizeAdmin } from '../functions/_admin-authorization.js';
+
+const originalFetch = globalThis.fetch;
+try {
+  for (const [permission, status] of [[false, 403], [true, undefined], ['true', 403]]) {
+    const calls = [];
+    globalThis.fetch = async (url, { headers }) => {
+      assert.equal(headers.apikey, 'fixture-publishable');
+      assert.equal(headers.Authorization, 'Bearer fixture-session');
+      calls.push(new URL(url).pathname);
+      return Response.json(calls.length === 1 ? { id: 'viewer' } : permission);
+    };
+    const result = await authorizeAdmin('https://fixture.test', 'fixture-publishable', 'fixture-session');
+    assert.equal(result.status, status);
+    if (status === undefined) assert.equal(result.userId, 'viewer');
+    assert.deepEqual(calls, ['/auth/v1/user', '/rest/v1/rpc/is_admin']);
+  }
+  globalThis.fetch = async () => Response.json({}, { status: 401 });
+  assert.equal((await authorizeAdmin('https://fixture.test', 'fixture-publishable', 'fixture-session')).status, 401);
+  globalThis.fetch = async () => { throw new Error('Offline'); };
+  assert.equal((await authorizeAdmin('https://fixture.test', 'fixture-publishable', 'fixture-session')).status, 503);
+} finally {
+  globalThis.fetch = originalFetch;
+}
 
 for (const page of ['index.html', 'movie.html']) {
   const html = await readFile(new URL(`../${page}`, import.meta.url), 'utf8');

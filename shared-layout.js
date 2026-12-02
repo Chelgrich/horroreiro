@@ -89,6 +89,7 @@
                       class="auth-popover-item"
                       id="editorCenterSummaryButton"
                       data-admin-only-menu-item="true"
+                      data-admin-mfa-entry="true"
                       role="menuitem"
                       hidden
                     >

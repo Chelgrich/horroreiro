@@ -176,6 +176,7 @@ Profile authorization boundary:
 - Profiles are created by the existing `auth.users` trigger `public.handle_new_user()` (SECURITY DEFINER, owned by `postgres`), with `role = 'user'`. Browsers cannot INSERT profiles.
 - `authenticated` has column-level UPDATE only for `display_name`, `avatar_url`, and `prefer_russian_posters`; the existing own-ID RLS policy still restricts which row may be edited. Trigger-derived normalized/default name fields are not directly writable by the browser.
 - `role`, ID, creation timestamp, and profile sequence are server-managed. Role assignment requires a privileged SQL operator or server-side `service_role`; being an admin in the browser does not grant profile role writes.
+- Admin API routes and privileged RLS operations share `public.is_admin()`. Apply `tools/admin-mfa-prepare.sql` before the MFA cutover. Then verify a TOTP factor for each administrator in `/editor` and apply `tools/admin-mfa-enable.sql`. The final predicate requires the admin role, the signed `aal2` claim and an enrolled verified TOTP factor. The service role remains separate from browser sessions.
 - Public SELECT remains available. No client role has DELETE, TRUNCATE, REFERENCES, or TRIGGER access to profiles; `service_role` retains profile management.
 - Hosted migration `restrict_profile_and_catalog_writes` enforces these profile and catalog boundaries. It changes grants/policies, not existing profile roles or catalog data.
 - Run `tools/supabase-access-smoke.sql` as a privileged SQL operator to check these boundaries. It requires an ordinary profile, an admin profile, and a movie. It temporarily assigns that movie to the ordinary user to detect owner-policy regressions; this, the fixtures, and profile no-op updates are rolled back inside a subtransaction. Other sessions never see the ownership change. Do not wrap it in a SECURITY DEFINER function.
@@ -319,6 +320,7 @@ Rules:
 Known storage buckets:
 
 - movie poster/images bucket(s), used by movie poster gallery;
+- `posters` reads are public and browser writes require `public.is_admin()` after the preparation migration;
 - `people`, used by person photos.
 
 Client code must not use service role secrets. Storage writes should follow existing Supabase client patterns and RLS policies.

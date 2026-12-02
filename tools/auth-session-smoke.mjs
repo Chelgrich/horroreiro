@@ -80,6 +80,12 @@ assert(reannouncedScope.isCurrent(), 'Normal token renewal keeps the recovery op
 queued.emit('SIGNED_IN', 'new', 'replacement-session');
 assert(!reannouncedScope.isCurrent(), 'A new token on sign-in invalidates the previous same-account session');
 
+const beforeMfa = queued.controller.captureSession();
+queued.emit('MFA_CHALLENGE_VERIFIED', 'new', 'elevated-session');
+assert(!beforeMfa.isCurrent(), 'An MFA transition invalidates pending permission reads');
+await queued.flush();
+assert.equal(pageRefreshes, 2, 'The same account must refresh its privileges after MFA');
+
 const restoring = fixture();
 const initialRead = deferred(); restoring.setSession(initialRead.promise);
 const restored = restoring.controller.restoreSession();

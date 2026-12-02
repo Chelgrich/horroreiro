@@ -1,11 +1,109 @@
 const EDITOR_CENTER_PREVIEW_LIMIT = 12;
 const EDITOR_CENTER_SUMMARY_EXCLUDED_ISSUE_KEYS = new Set();
 
+export function bindEditorMfa({ mfa, captureAuthSession, canManageMfa, withAuthRequestTimeout }) {
+  const panel = document.getElementById('editorMfa');
+  if (!panel) return () => {};
+  const byId = id => document.getElementById(id);
+  const start = byId('editorMfaStart');
+  const setup = byId('editorMfaSetup');
+  const qr = byId('editorMfaQr');
+  const secret = byId('editorMfaSecret');
+  const form = byId('editorMfaForm');
+  const code = byId('editorMfaCode');
+  const submit = form.querySelector('button');
+  const status = byId('editorMfaStatus');
+  let factorId;
+  let scope;
+
+  function reset() {
+    factorId = undefined;
+    scope = undefined;
+    setup.hidden = form.hidden = qr.hidden = true;
+    qr.removeAttribute('src');
+    secret.textContent = code.value = status.textContent = '';
+    start.disabled = submit.disabled = false;
+  }
+
+  const sync = () => {
+    panel.hidden = !canManageMfa();
+    if (panel.hidden || (scope && !scope.isCurrent())) reset();
+  };
+
+  async function getResult(request) {
+    const result = await withAuthRequestTimeout(request, 'Не удалось связаться с сервисом входа.');
+    if (result.error) throw result.error;
+    return result.data;
+  }
+
+  start.addEventListener('click', async () => {
+    if (!canManageMfa() || start.disabled) return;
+    reset();
+    const current = scope = captureAuthSession();
+    start.disabled = true;
+    try {
+      const { totp = [] } = await getResult(mfa.listFactors());
+      if (scope !== current || !current.isCurrent()) return;
+      let factor = totp.find(item => item.status === 'verified');
+      if (!factor) {
+        factor = await getResult(mfa.enroll({ factorType: 'totp', issuer: 'Хоррорейро' }));
+        if (scope !== current || !current.isCurrent()) return;
+        if (!factor.totp?.secret) throw new Error('Missing TOTP enrollment');
+        secret.textContent = factor.totp.secret;
+        const image = factor.totp.qr_code || '';
+        if (image.startsWith('data:image/svg+xml;')) {
+          qr.src = image;
+          qr.hidden = false;
+        }
+        setup.hidden = false;
+      }
+      if (!factor.id) throw new Error('Missing TOTP factor');
+      factorId = factor.id;
+      form.hidden = false;
+      code.focus();
+    } catch {
+      if (scope === current && current.isCurrent()) {
+        reset();
+        status.textContent = 'Не удалось начать подтверждение. Попробуйте ещё раз.';
+      }
+    } finally {
+      if (scope === current && !current.isCurrent()) reset();
+    }
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!factorId || !scope?.isCurrent() || submit.disabled || !/^[0-9]{6}$/.test(code.value)) return;
+    const current = scope;
+    submit.disabled = true;
+    try {
+      await getResult(mfa.challengeAndVerify({ factorId, code: code.value }));
+      if (scope === current) {
+        reset();
+        status.textContent = 'Второй фактор подтверждён.';
+      }
+    } catch {
+      if (scope !== current) return;
+      if (!current.isCurrent()) return reset();
+      code.value = '';
+      status.textContent = 'Код не подтверждён. Введите новый код из приложения.';
+      code.focus();
+    } finally {
+      if (scope === current) submit.disabled = false;
+    }
+  });
+
+  window.addEventListener('pagehide', reset);
+  return sync;
+}
+
 export function createEditorPageController(context = {}) {
   const {
     editorPage = null,
     getCurrentUser,
     getIsAdmin,
+    hasAdminRole,
+    syncEditorMfa,
     captureSession,
     hasWarmStartedPageDom,
     shouldUseAuthenticatedUi,
@@ -195,7 +293,7 @@ export function createEditorPageController(context = {}) {
     document.title = 'Центр редактора — Хоррорейро';
     editorPage.innerHTML = `
       <div class="editor-page-empty-state editor-page-empty-state-large">
-        <p>Центр редактора доступен только администратору.</p>
+        <p>${hasAdminRole() ? 'Подтвердите вход в разделе двухфакторной защиты.' : 'Центр редактора доступен только администратору.'}</p>
       </div>
     `;
   }
@@ -808,6 +906,7 @@ export function createEditorPageController(context = {}) {
       return;
     }
 
+    syncEditorMfa?.();
     const loadVersion = ++editorLoadVersion;
     if (!shouldUseAuthenticatedUi() || !getCurrentUser()?.id) {
       currentEditorPageData = null;
@@ -1061,6 +1160,7 @@ export function createEditorPageController(context = {}) {
   return {
     initEditorPage,
     loadEditorPage,
+    syncEditorMfa,
     handleEditorPageClick
   };
 }

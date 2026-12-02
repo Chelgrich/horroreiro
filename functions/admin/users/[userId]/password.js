@@ -1,3 +1,4 @@
+import { authorizeAdmin, adminAuthorizationMessage } from '../../../_admin-authorization.js';
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=UTF-8',
   'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0'
@@ -45,56 +46,6 @@ async function readSupabaseJson(response) {
   } catch {
     return { message: text };
   }
-}
-
-async function verifyRequester(supabaseUrl, anonKey, accessToken) {
-  const response = await fetch(`${supabaseUrl}/auth/v1/user`, {
-    headers: {
-      apikey: anonKey,
-      Authorization: `Bearer ${accessToken}`
-    }
-  });
-  const payload = await readSupabaseJson(response);
-
-  if (!response.ok || !payload?.id) {
-    return {
-      user: null,
-      error: payload?.message || 'Сессия администратора недействительна.'
-    };
-  }
-
-  return {
-    user: payload,
-    error: ''
-  };
-}
-
-async function fetchRequesterRole(supabaseUrl, serviceRoleKey, requesterId) {
-  const url = new URL(`${supabaseUrl}/rest/v1/profiles`);
-
-  url.searchParams.set('id', `eq.${requesterId}`);
-  url.searchParams.set('select', 'role');
-  url.searchParams.set('limit', '1');
-
-  const response = await fetch(url.toString(), {
-    headers: {
-      apikey: serviceRoleKey,
-      Authorization: `Bearer ${serviceRoleKey}`
-    }
-  });
-  const payload = await readSupabaseJson(response);
-
-  if (!response.ok) {
-    return {
-      role: '',
-      error: payload?.message || 'Не удалось проверить роль администратора.'
-    };
-  }
-
-  return {
-    role: Array.isArray(payload) ? payload[0]?.role || '' : '',
-    error: ''
-  };
 }
 
 async function updateUserPassword(supabaseUrl, serviceRoleKey, userId, password, confirmEmail) {
@@ -164,31 +115,10 @@ export async function onRequestPost(context) {
     });
   }
 
-  const requesterResult = await verifyRequester(supabaseUrl, anonKey, accessToken);
-
-  if (!requesterResult.user) {
-    return jsonResponse(401, {
-      ok: false,
-      message: requesterResult.error
-    });
+  const authorization = await authorizeAdmin(supabaseUrl, anonKey, accessToken);
+  if (authorization.status) {
+    return jsonResponse(authorization.status, { ok: false, message: adminAuthorizationMessage(authorization.status) });
   }
-
-  const roleResult = await fetchRequesterRole(supabaseUrl, serviceRoleKey, requesterResult.user.id);
-
-  if (roleResult.error) {
-    return jsonResponse(500, {
-      ok: false,
-      message: roleResult.error
-    });
-  }
-
-  if (roleResult.role !== 'admin') {
-    return jsonResponse(403, {
-      ok: false,
-      message: 'Доступно только администратору.'
-    });
-  }
-
   const updateResult = await updateUserPassword(
     supabaseUrl,
     serviceRoleKey,
