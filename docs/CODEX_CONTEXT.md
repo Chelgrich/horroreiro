@@ -352,7 +352,13 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 ## Active Optimization Backlog
 
-Current performance priorities, in order:
+Next performance priorities, in order:
+
+1. Reuse public movie data already read for server HTML. Keep a compact live read for ratings, viewer state, and any missing fields. Verify edit freshness and the initial poster.
+2. Extend current-build ETag revalidation to CSS and verify a bodyless 304 on repeat requests.
+3. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
+
+Completed performance priorities:
 
 1. Completed. Use one SQL snapshot for the first 40 catalog rows and all catalog revisions, then validate the remainder against the same index version.
 2. Completed. `catalog-return-cache.js` stores the compact public index in one origin-scoped Cache Storage entry. A new tab validates the revision before reuse. Viewer ratings and lists stay scoped to their session.

@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-03 — Reduce catalog poster transfer size
+
+- Request quality 80 for the catalog poster variants. Their dimensions, original-image fallback, and poster selection stay the same. Detail and other poster variants keep their existing quality.
+
 ## 2026-12-02 — Aggregate auto-related diagnostics in PostgreSQL
 
 - Replace paginated reads of the full recommendation and movie data with one service-role RPC. PostgreSQL counts coverage and evidence, selects the weakest pairs and reads only the inputs needed for review. The handler retains Russian title ordering, the existing response fields and the viewer's administrator check.

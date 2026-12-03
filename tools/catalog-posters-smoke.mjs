@@ -11,7 +11,8 @@ const functions = [
   'fetchMoviePosterImagesForMoviesSafe', 'ensurePreferredPosterImagesForMovies', 'getMoviePreferredPosterUrl',
   'createCatalogPosterOptions', 'loadCatalogPagePosters', 'loadCatalogPageDetails', 'replaceCatalogCards',
   'renderCatalogMovieCards', 'getInitialCatalogCardsSignature', 'renderInitialCatalogPage', 'renderMovies', 'goToCatalogPage',
-  'preservePaintedPoster', 'normalizeSearchText', 'getCatalogMovieMeta', 'buildCatalogMovieMeta', 'rebuildCatalogMovieMeta'
+  'preservePaintedPoster', 'normalizeSearchText', 'getCatalogMovieMeta', 'buildCatalogMovieMeta', 'rebuildCatalogMovieMeta',
+  'extractPosterStoragePath', 'getPosterTransformUrl', 'setBoundedPosterImageCacheEntry', 'getPosterImageData'
 ].map(name => {
   const start = source.lastIndexOf('\n', source.indexOf(`function ${name}(`)) + 1;
   const end = source.indexOf('\n}', start) + 2;
@@ -32,6 +33,16 @@ const index = vm.createContext({
   }
 });
 vm.runInContext(functions, index);
+const transforms = vm.createContext({ URL });
+for (const name of ['POSTER_STORAGE_PUBLIC_PATH', 'POSTER_STORAGE_RENDER_PATH', 'POSTER_IMAGE_MIN_QUALITY',
+  'CATALOG_POSTER_IMAGE_QUALITY', 'POSTER_IMAGE_CACHE_MAX_ENTRIES', 'POSTER_IMAGE_PRESETS',
+  'posterTransformUrlCache', 'posterImageDataCache']) {
+  vm.runInContext(source.match(new RegExp(`const ${name} = [^;]*;`))[0], transforms);
+}
+vm.runInContext(functions, transforms);
+const poster = 'https://storage.example/storage/v1/object/public/posters/sample.webp';
+assert.equal(new URL(transforms.getPosterImageData(poster, 'catalog').src).searchParams.get('quality'), '80');
+assert.equal(new URL(transforms.getPosterImageData(poster, 'detail').src).searchParams.get('quality'), '90');
 index.rebuildCatalogMovieMeta();
 assert.equal(createMovieSearch('alias 659').match(indexMovies[659])?.alias, 'Alias 659');
 assert.deepEqual(preparedCards, [], 'Building or reading the search index must not format any card HTML');

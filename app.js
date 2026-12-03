@@ -267,6 +267,7 @@ const CATALOG_PROFILE_ACTIVITY_LABELS = {
 const POSTER_STORAGE_PUBLIC_PATH = '/storage/v1/object/public/posters/';
 const POSTER_STORAGE_RENDER_PATH = '/storage/v1/render/image/public/posters/';
 const POSTER_IMAGE_MIN_QUALITY = 90;
+const CATALOG_POSTER_IMAGE_QUALITY = 80;
 const DIRECTOR_STORAGE_BUCKET = 'people';
 const DIRECTOR_STORAGE_PUBLIC_PATH = `/storage/v1/object/public/${DIRECTOR_STORAGE_BUCKET}/`;
 const DIRECTOR_STORAGE_RENDER_PATH = `/storage/v1/render/image/public/${DIRECTOR_STORAGE_BUCKET}/`;
@@ -335,7 +336,7 @@ const COMPANY_ROLES = {
 const POSTER_IMAGE_PRESETS = {
   catalog: {
     widths: [240, 360, 480, 640],
-    quality: POSTER_IMAGE_MIN_QUALITY,
+    quality: CATALOG_POSTER_IMAGE_QUALITY,
     sizes: '(max-width: 360px) calc(100vw - 72px), (max-width: 680px) calc((100vw - 92px) / 2), (max-width: 1024px) calc((100vw - 88px) / 2), (max-width: 1200px) calc((100vw - 112px) / 3), 320px'
   },
   similar: {
@@ -12289,7 +12290,7 @@ function getPosterTransformUrl(publicUrl, { width, height = null, quality, resiz
     ? Math.max(1, Math.min(2500, rawWidth))
     : 0;
   const normalizedQuality = quality !== undefined && quality !== null && quality !== ''
-    ? Math.round(Math.max(POSTER_IMAGE_MIN_QUALITY, Math.min(100, Number(quality) || POSTER_IMAGE_MIN_QUALITY)))
+    ? Math.round(Math.max(CATALOG_POSTER_IMAGE_QUALITY, Math.min(100, Number(quality) || POSTER_IMAGE_MIN_QUALITY)))
     : '';
   const normalizedHeight = height
     ? Math.max(1, Math.min(2500, Math.round(Number(height) || 0)))
