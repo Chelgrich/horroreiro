@@ -20,14 +20,14 @@ export async function onRequestGet(context) {
 
   const response = await env.ASSETS.fetch(new URL(`/${filename}`, request.url).toString());
   const currentBuild = env.CF_PAGES_COMMIT_SHA || env.APP_BUILD_VERSION || 'dev';
-  if (response.status !== 200 || !filename.endsWith('.js') || params?.version !== currentBuild) {
+  if (response.status !== 200 || params?.version !== currentBuild) {
     return cloneNoStoreResponse(response);
   }
 
   const body = await response.arrayBuffer();
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
   const digest = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
-  // A gateway can compress the same script after the application has hashed it.
+  // A gateway can compress the asset after the application has hashed it.
   const etag = `W/"${digest}"`;
   const cacheHeaders = new Headers({ 'Cache-Control': 'private, no-cache', ETag: etag });
   const vary = response.headers.get('Vary');

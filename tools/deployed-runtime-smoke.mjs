@@ -284,19 +284,17 @@ async function checkRoutes(baseUrl, options) {
 
 async function checkAssets(baseUrl, version, options) {
   const encodedVersion = encodeURIComponent(version);
-  const assetPath = `/app-assets/${encodedVersion}?file=app.js`;
-  const assetResult = await requestPath(baseUrl, assetPath, {
-    ...options,
-    readBody: false
-  });
-
-  assert(assetResult.response.status === 200, `app asset: expected 200, got ${assetResult.response.status}`);
-  expectCacheIncludes(assetResult.response, 'no-cache', 'app asset');
-  const appTag = getHeader(assetResult.response, 'etag');
-  assert(/^W\/"[a-f0-9]{64}"$/.test(appTag), 'app asset: expected content-derived ETag');
-  const validated = await requestPath(baseUrl, assetPath, { ...options, headers: { 'If-None-Match': appTag } });
-  assert(validated.response.status === 304 && getHeader(validated.response, 'etag') === appTag && validated.text === '',
-    `app asset: expected bodyless 304 for matching ETag, got ${validated.response.status}`);
+  for (const filename of ['app.js', 'styles.css']) {
+    const assetPath = `/app-assets/${encodedVersion}?file=${filename}`;
+    const { response } = await requestPath(baseUrl, assetPath, { ...options, readBody: false });
+    assert(response.status === 200, `${filename}: expected 200, got ${response.status}`);
+    expectCacheIncludes(response, 'no-cache', filename);
+    const etag = getHeader(response, 'etag');
+    assert(/^W\/"[a-f0-9]{64}"$/.test(etag), `${filename}: expected content-derived ETag`);
+    const validated = await requestPath(baseUrl, assetPath, { ...options, headers: { 'If-None-Match': etag } });
+    assert(validated.response.status === 304 && getHeader(validated.response, 'etag') === etag && validated.text === '',
+      `${filename}: expected bodyless 304 for matching ETag, got ${validated.response.status}`);
+  }
 
   const bootLoaderResult = await expectText(
     baseUrl,

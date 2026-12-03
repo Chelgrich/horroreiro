@@ -93,21 +93,24 @@ assert(envResponse.status === 200, `/env: expected 200, got ${envResponse.status
 assert(envText.includes('window.__ENV__'), '/env: missing env payload');
 assert(envText.includes('portable-smoke'), '/env: missing build version');
 
-const assetResponse = await fetchPortable('/app-assets/portable-smoke?file=app.js');
-const assetText = await assetResponse.text();
-assert(assetResponse.status === 200, `/app-assets: expected 200, got ${assetResponse.status}`);
-assert(assetResponse.headers.get('cache-control') === 'private, no-cache', '/app-assets: expected browser revalidation');
-assert(assetText.includes('initCatalogPage'), '/app-assets: app.js payload looks wrong');
-const assetTag = assetResponse.headers.get('etag');
-assert(/^W\/"[a-f0-9]{64}"$/.test(assetTag), '/app-assets: expected content-derived ETag');
-for (const [method, validator] of [['GET', assetTag], ['HEAD', `"unmatched", ${assetTag.slice(2)}`], ['GET', '*']]) {
-  const response = await fetchPortable('/app-assets/portable-smoke?file=app.js', { method, headers: { 'If-None-Match': validator } });
-  assert(response.status === 304 && response.headers.get('etag') === assetTag && await response.text() === '',
-    '/app-assets: matching validators must return a bodyless 304');
+for (const [filename, expectedText] of [['app.js', 'initCatalogPage'], ['styles.css', '--color']]) {
+  const assetPath = `/app-assets/portable-smoke?file=${filename}`;
+  const assetResponse = await fetchPortable(assetPath);
+  const assetText = await assetResponse.text();
+  assert(assetResponse.status === 200, `${filename}: expected 200, got ${assetResponse.status}`);
+  assert(assetResponse.headers.get('cache-control') === 'private, no-cache', `${filename}: expected browser revalidation`);
+  assert(assetText.includes(expectedText), `${filename}: payload looks wrong`);
+  const assetTag = assetResponse.headers.get('etag');
+  assert(/^W\/"[a-f0-9]{64}"$/.test(assetTag), `${filename}: expected content-derived ETag`);
+  for (const [method, validator] of [['GET', assetTag], ['HEAD', `"unmatched", ${assetTag.slice(2)}`], ['GET', '*']]) {
+    const response = await fetchPortable(assetPath, { method, headers: { 'If-None-Match': validator } });
+    assert(response.status === 304 && response.headers.get('etag') === assetTag && await response.text() === '',
+      `${filename}: matching validators must return a bodyless 304`);
+  }
+  const oldBuildAsset = await fetchPortable(`/app-assets/previous-build?file=${filename}`, { headers: { 'If-None-Match': assetTag } });
+  assert(oldBuildAsset.status === 200 && oldBuildAsset.headers.get('cache-control')?.includes('no-store') && await oldBuildAsset.text() === assetText,
+    `${filename}: fallback under an old release URL must not become cacheable`);
 }
-const oldBuildAsset = await fetchPortable('/app-assets/previous-build?file=app.js', { headers: { 'If-None-Match': assetTag } });
-assert(oldBuildAsset.status === 200 && oldBuildAsset.headers.get('cache-control')?.includes('no-store') && await oldBuildAsset.text() === assetText,
-  '/app-assets: fallback under an old release URL must not become cacheable');
 
 const missingAssetResponse = await fetchPortable('/app-assets/portable-smoke?file=missing.js');
 assert(missingAssetResponse.status === 404, `/app-assets missing: expected 404, got ${missingAssetResponse.status}`);

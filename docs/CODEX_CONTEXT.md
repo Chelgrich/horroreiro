@@ -53,7 +53,7 @@ Horroreiro is a dark-mode horror movie catalog with user ratings, watchlists, re
 - Read `docs/YANDEX_STAGING_PLAN.md` before creating Yandex API Gateway, Serverless Container, Object Storage, Cloud DNS, Certificate Manager, or Container Registry artifacts. The first Yandex staging should route through the single portable container; split `/app-assets/*` to Object Storage only after the current query-string asset contract is explicitly tested.
 - Read `docs/YANDEX_CONTAINER_RELEASE.md` before building, tagging, pushing, or configuring the first Yandex Serverless Container revision.
 - Read `docs/YANDEX_PRODUCTION_CUTOVER.md` before changing production DNS, creating production Yandex resources, or moving `horroreiro.ru` traffic away from Cloudflare.
-- Core app assets use `/app-assets/<commit>?file=...`. Matching-build scripts are saved by the browser and revalidated with a content-derived ETag. A request for a different build keeps the existing `no-store` fallback so its response cannot populate the wrong cache key.
+- Core app assets use `/app-assets/<commit>?file=...`. Matching-build scripts and stylesheets are saved by the browser and revalidated with a content-derived ETag. A request for a different build keeps the existing `no-store` fallback so its response cannot populate the wrong cache key.
 - If the user reports a production-only issue, verify:
   - `https://horroreiro.ru/env`
   - whether prod `APP_BUILD_VERSION` matches the intended commit;
@@ -126,7 +126,7 @@ Production asset URL strategy:
 
 - Core JS/CSS and lazy feature modules use `/app-assets/<APP_BUILD_VERSION>?file=<asset>`.
 - The first document opened after a release initializes the new runtime directly. It records the confirmed build in local storage and leaves each versioned cache to validate its own entries. App settings, scroll state and authentication data survive the release transition.
-- `functions/app-assets/[version].js` uses the shared versioned inventory. Current-build JavaScript uses `private, no-cache` and a weak SHA-256 ETag so the browser can revalidate across gateway compression. CSS and responses under a mismatched build URL use `no-store`.
+- `functions/app-assets/[version].js` uses the shared versioned inventory. Current-build JS and CSS use `private, no-cache` and a weak SHA-256 ETag so the browser can revalidate across gateway compression. Responses under a mismatched build URL use `no-store`.
 - `_headers` sets core app assets to `public, max-age=0, must-revalidate`.
 - Do not reintroduce long-lived immutable caching on `app.js`, `styles.css`, `catalog-page.css`, `movie-page.css`, `secondary-pages.css`, secondary page-only CSS, `shared-layout.js`, `app-page-runtime.js`, `custom-select.js`, warm-start scripts, lazy feature modules, or `assets/directors-admin-app.js`.
 - The vendored Supabase SDK is the exception: its filename contains the upstream version, its bytes are checksum-verified, and it is immutable. Never overwrite it with a different version under the same filename.
@@ -355,7 +355,7 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 Next performance priorities, in order:
 
 1. Completed. Reuse fresh public movie, gallery and rating data from the server HTML on the first interactive render. A signed-in viewer reads only their own rating and watchlist state.
-2. Extend current-build ETag revalidation to CSS and verify a bodyless 304 on repeat requests.
+2. Completed. Revalidate current-build CSS with ETags and return a bodyless `304` on matching requests.
 3. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
 
 Completed performance priorities:

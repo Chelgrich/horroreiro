@@ -18,12 +18,8 @@ for (const file of assets) {
 for (const file of versionedClientAssets) {
   const response = await runtime.handleRequest(new Request(`https://fixture.invalid/app-assets/build?file=${encodeURIComponent(file)}`));
   assert.equal(response.status, 200, `Versioned file must be published: ${file}`);
-  if (file.endsWith('.js')) {
-    assert.equal(response.headers.get('cache-control'), 'private, no-cache');
-    assert.match(response.headers.get('etag'), /^W\/"[a-f0-9]{64}"$/);
-  } else {
-    assert.match(response.headers.get('cache-control'), /no-store/);
-  }
+  assert.equal(response.headers.get('cache-control'), 'private, no-cache', file);
+  assert.match(response.headers.get('etag'), /^W\/"[a-f0-9]{64}"$/, file);
 }
 for (const file of ['client-assets.js', 'package.json', 'server/runtime.js', '../app.js']) {
   const response = await runtime.handleRequest(new Request(`https://fixture.invalid/app-assets/build?file=${encodeURIComponent(file)}`));

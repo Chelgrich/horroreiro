@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-03 — Revalidate current-release CSS with ETags
+
+- Allow browsers to keep current-build stylesheets in the HTTP cache and revalidate them with the same content ETags as scripts. A matching request returns a bodyless `304`. A new build uses new stylesheet URLs, and responses for mismatched builds remain `no-store`.
+
 ## 2026-12-03 — Reuse public movie data from the document
 
 - Read the public detail payload once for each browser document and reuse it during interactive startup. Browser HTML is served with no-store to show edits on the first new visit. Viewer rating and watchlist rows are read separately under the active session. Stale or missing seeds use the existing detail path, and social previews keep their existing cache.
