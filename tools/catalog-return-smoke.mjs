@@ -104,6 +104,7 @@ const revisionReads = [];
 const revisionEvents = [];
 let revisionResponse = { data: { movie_index: 'first', ratings: 'rating-1', reviews: 'review-1' } };
 let firstPageResponse = null;
+let firstPageReads = 0;
 const sharedWrites = [];
 const initialLoadSandbox = vm.createContext({
   container: { querySelector: () => null }, moviesLoadedSuccessfully: false, shouldFadeCatalogAfterSkeleton: false,
@@ -139,10 +140,11 @@ const initialLoadSandbox = vm.createContext({
       return kind === 'ratings' ? cachedRatings : cachedReviews;
     }
   },
-  getPublicCatalogClient: () => ({}),
+  getPublicCatalogClient: () => initialLoadSandbox.supabaseClient,
   supabaseClient: { rpc(name, args, options) {
     if (name === 'get_catalog_first_page') {
       assert.equal(options.get, true);
+      firstPageReads += 1;
       return { retry: () => ({ abortSignal: () => Promise.resolve({ data: firstPageResponse }) }) };
     }
     assert.equal(name, 'get_catalog_revisions');
@@ -188,7 +190,7 @@ const initialLoadSandbox = vm.createContext({
   },
   refreshDynamicFilterOptions() {}, persistCatalogSessionSnapshot() {}
 });
-for (const name of ['applyCatalogMovieIndex', 'readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks', 'persistSharedCatalogLinks']) {
+for (const name of ['applyCatalogMovieIndex', 'readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'readCatalogLoadData', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks', 'persistSharedCatalogLinks']) {
   vm.runInContext(functionSource(name), initialLoadSandbox);
 }
 initialLoadSandbox.scheduleCatalogPageMovieLinks();
@@ -271,9 +273,16 @@ assert.deepEqual(revisionEvents.slice(eventsBeforeDoubleTimeout), [[['no_saved_r
 
 const firstPageReadCount = revisionReads.length;
 firstPageResponse = { movie_index: 'combined', ratings: 'rating-3', reviews: 'review-3', movies: firstPage };
+const combinedReadsBeforePrefetch = firstPageReads;
+const indexBeforePrefetch = initialLoadSandbox.catalogMovieIndexRevision;
+const catalogLoadDataRequest = initialLoadSandbox.readCatalogLoadData({ useFirstPage: true });
+assert.equal((await catalogLoadDataRequest).firstPageSnapshot.movies, firstPage);
+assert.equal(initialLoadSandbox.catalogMovieIndexRevision, indexBeforePrefetch, 'Preloading public data must not replace the rendered catalog');
 const combinedLoad = await initialLoadSandbox.reloadCatalogData({
+  catalogLoadDataRequest,
   onFirstPage: rows => firstPageStates.push(rows), deferRatingStats: true, deferReviewSummary: true
 });
+assert.equal(firstPageReads, combinedReadsBeforePrefetch + 1, 'Rendering consumes the preloaded response without a second RPC');
 assert.equal(revisionReads.length, firstPageReadCount, 'Successful cold startup skips the separate initial revision RPC');
 assert.equal(movieReads.at(-1), 'combined');
 assert.equal(firstPageStates.at(-1), firstPage);

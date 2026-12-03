@@ -10756,7 +10756,7 @@ async function readCatalogFirstPage() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2400);
   try {
-    const { data, error } = await supabaseClient.rpc('get_catalog_first_page', {}, { get: true })
+    const { data, error } = await getPublicCatalogClient().rpc('get_catalog_first_page', {}, { get: true })
       .retry(false).abortSignal(controller.signal);
     return !controller.signal.aborted && !error && data?.movie_index && Array.isArray(data.movies) ? data : null;
   } catch {
@@ -10774,7 +10774,7 @@ async function readCatalogRevisions(previousMovieIndex = null) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1200);
     try {
-      const { data, error } = await supabaseClient.rpc('get_catalog_revisions', args, { get: true })
+      const { data, error } = await getPublicCatalogClient().rpc('get_catalog_revisions', args, { get: true })
         .retry(false).abortSignal(controller.signal).single();
       if (!controller.signal.aborted && !error) revisions = { ...data, previousMovieIndex };
     } catch (error) {
@@ -11481,27 +11481,12 @@ async function refreshCatalogMovieAfterUpdate(movieId, {
   return updatedMovie;
 }
 
-async function reloadCatalogData({
-  showSkeleton = false,
-  refreshFilters = true,
-  allowRevisionReuse = false,
+async function readCatalogLoadData({
   catalogRevisionsRequest = null,
   useSharedCatalogData = false,
-  deferRatingStats = false,
-  deferReviewSummary = false,
-  onFirstPage = null
-} = {}) {
-  const shouldShowCatalogSkeleton = showSkeleton && Boolean(container);
-  const shouldPreserveExistingCatalogOnMovieLoadError = (
-    !shouldShowCatalogSkeleton &&
-    (moviesLoadedSuccessfully || Boolean(container?.querySelector('.movie-card[data-movie-id]')))
-  );
-  shouldFadeCatalogAfterSkeleton = shouldShowCatalogSkeleton;
-
-  if (shouldShowCatalogSkeleton && !container.querySelector('.movie-card-skeleton')) {
-    renderMoviesSkeleton(getCatalogSkeletonCardsCount());
-  }
-
+  useFirstPage = false,
+  previousRevision = null
+}) {
   // Check revisions after reading shared entries. Matching the pre-read revision
   // proves it stayed stable through the writer's paginated read.
   const [sharedIndex, sharedLinks, sharedRatings, sharedReviews] = useSharedCatalogData ? await Promise.all([
@@ -11517,11 +11502,51 @@ async function reloadCatalogData({
     sharedRevisions.previousMovieIndex === sharedIndex.revision && sharedRevisions.movie_ids?.length);
   const canReuseSharedIndex = Boolean(sharedIndex &&
     (sharedRevisions?.movie_index === sharedIndex.revision || canAdvanceSharedIndex));
-  const firstPageSnapshot = onFirstPage && !canReuseSharedIndex ? await readCatalogFirstPage() : null;
+  const firstPageSnapshot = useFirstPage && !canReuseSharedIndex ? await readCatalogFirstPage() : null;
   // The combined response captures the rows and all versions in one SQL snapshot.
-  const revisions = firstPageSnapshot ?? await (catalogRevisionsRequest ?? readCatalogRevisions(allowRevisionReuse ? catalogMovieIndexRevision : null));
-  if (canReuseSharedIndex) {
-    catalogMovieLinksById = new Map(sharedLinksMatchIndex ? sharedLinks.rows.map(row => [row.id, { row }]) : []);
+  const revisions = firstPageSnapshot ?? await (catalogRevisionsRequest ?? readCatalogRevisions(previousRevision));
+  return {
+    sharedIndex: canReuseSharedIndex ? sharedIndex : null,
+    sharedLinkRows: sharedLinksMatchIndex ? sharedLinks.rows : [],
+    sharedRatings,
+    sharedReviews,
+    canAdvanceSharedIndex,
+    firstPageSnapshot,
+    revisions
+  };
+}
+
+async function reloadCatalogData({
+  showSkeleton = false,
+  refreshFilters = true,
+  allowRevisionReuse = false,
+  catalogRevisionsRequest = null,
+  useSharedCatalogData = false,
+  catalogLoadDataRequest = null,
+  deferRatingStats = false,
+  deferReviewSummary = false,
+  onFirstPage = null
+} = {}) {
+  const shouldShowCatalogSkeleton = showSkeleton && Boolean(container);
+  const shouldPreserveExistingCatalogOnMovieLoadError = (
+    !shouldShowCatalogSkeleton &&
+    (moviesLoadedSuccessfully || Boolean(container?.querySelector('.movie-card[data-movie-id]')))
+  );
+  shouldFadeCatalogAfterSkeleton = shouldShowCatalogSkeleton;
+
+  if (shouldShowCatalogSkeleton && !container.querySelector('.movie-card-skeleton')) {
+    renderMoviesSkeleton(getCatalogSkeletonCardsCount());
+  }
+
+  const { sharedIndex, sharedLinkRows, sharedRatings, sharedReviews, canAdvanceSharedIndex, firstPageSnapshot, revisions } =
+    (await catalogLoadDataRequest) ?? await readCatalogLoadData({
+      catalogRevisionsRequest,
+      useSharedCatalogData,
+      useFirstPage: Boolean(onFirstPage),
+      previousRevision: allowRevisionReuse ? catalogMovieIndexRevision : null
+    });
+  if (sharedIndex) {
+    catalogMovieLinksById = new Map(sharedLinkRows.map(row => [row.id, { row }]));
     applyCatalogMovieIndex(sharedIndex.movies, sharedIndex.revision);
   }
   const canReuse = (revision, saved) => allowRevisionReuse && Boolean(revision) && revision === saved;
@@ -11529,7 +11554,7 @@ async function reloadCatalogData({
   const reuseReviews = canReuse(revisions?.reviews, catalogReviewSummaryRevision);
   const [updatedMovieIds] = await Promise.all([
     revalidateCatalogMovieIndex(revisions, {
-      allowRevisionReuse: allowRevisionReuse || canReuseSharedIndex,
+      allowRevisionReuse: allowRevisionReuse || Boolean(sharedIndex),
       onFirstPage,
       firstPage: firstPageSnapshot?.movies,
       refreshSharedIndex: canAdvanceSharedIndex,
@@ -15754,6 +15779,28 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     initialCatalogUrlState?.profileActivity
   );
   const hydratedSnapshot = shouldSkipSnapshotForProfileActivity ? null : await catalogSessionSnapshotReady;
+  let initialCatalogState = initialCatalogUrlState;
+  if (!initialCatalogState) {
+    try {
+      initialCatalogState = readStoredCatalogState();
+    } catch (error) {
+      console.warn('Ошибка чтения сохранённого состояния каталога для первичной загрузки:', error);
+    }
+  }
+  const earlyDom = window.__HORROREIRO_CATALOG_WARM_START__ && readCatalogDomSnapshot();
+  const isDefaultCatalogView = !routePresetKey &&
+    Object.entries(getDefaultCatalogState()).every(([key, value]) => !initialCatalogState || initialCatalogState[key] === value);
+  const allowSharedCatalogCache = performance.getEntriesByType('navigation')[0]?.type !== 'reload';
+  // Read only public data here. Mount cards after the viewer and poster preference are known.
+  const catalogLoadDataRequest = !hydratedSnapshot && !earlyDom ? readCatalogLoadData({
+    catalogRevisionsRequest,
+    useSharedCatalogData: allowSharedCatalogCache,
+    useFirstPage: isDefaultCatalogView
+  }).catch(error => {
+    console.warn('Ошибка предварительной загрузки каталога:', error);
+    return null;
+  }) : null;
+
   catalogLinksDeferredDuringRestore = Boolean(hydratedSnapshot);
   const preAuthUserId = currentUser?.id || null;
   const shouldWaitForSessionBeforeHydration = Boolean(
@@ -15812,16 +15859,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
 
     if (hydrationState.didHydrateCatalogFromSnapshot) {
       signalCatalogShellReady();
-    }
-  }
-
-  let storedCatalogStateForInitialLoad = null;
-
-  if (!initialCatalogUrlState) {
-    try {
-      storedCatalogStateForInitialLoad = readStoredCatalogState();
-    } catch (error) {
-      console.warn('Ошибка чтения сохранённого состояния каталога для первичной загрузки:', error);
     }
   }
 
@@ -15909,7 +15946,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     return;
   }
 
-  const initialCatalogState = initialCatalogUrlState || storedCatalogStateForInitialLoad;
   const presetPatch = routePresetKey && getCatalogPresetTools().getQuickPresetFilterPatch(routePresetKey);
   const deferReviewSummary = (
     !hydrationState.didHydrateCatalogFromSnapshot &&
@@ -15958,7 +15994,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
       });
   };
 
-  const earlyDom = window.__HORROREIRO_CATALOG_WARM_START__ && readCatalogDomSnapshot();
   const canKeepEarlyDom = Boolean(
     earlyDom && !shouldSkipSnapshotForProfileActivity &&
     (earlyDom.userId || null) === activeUserId &&
@@ -15967,14 +16002,13 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   );
   if (canKeepEarlyDom) bindRestoredCatalogDomState();
 
-  const canShowFirstPage = !hydratedSnapshot && !canKeepEarlyDom && !routePresetKey &&
-    Object.entries(getDefaultCatalogState()).every(([key, value]) => !initialCatalogState || initialCatalogState[key] === value);
+  const canShowFirstPage = !hydratedSnapshot && !canKeepEarlyDom && isDefaultCatalogView;
   const catalogLoadState = await reloadCatalogData({
     showSkeleton: !(hydrationState.didHydrateCatalogFromSnapshot || canKeepEarlyDom),
     refreshFilters: false,
     catalogRevisionsRequest,
-    useSharedCatalogData: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom &&
-      performance.getEntriesByType('navigation')[0]?.type !== 'reload',
+    catalogLoadDataRequest,
+    useSharedCatalogData: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom && allowSharedCatalogCache,
     deferRatingStats,
     deferReviewSummary,
     onFirstPage: canShowFirstPage ? renderInitialCatalogPage : null

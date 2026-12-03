@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Start public catalog reads during account header setup
+
+- Start the anonymous first-page or catalog revision read while the browser restores the session and updates the account header. Catalog rendering reuses the pending response after the viewer and poster preference are known. Shared and same-tab cache validation keep their existing version checks.
+
 ## 2026-12-04 — Load personal catalog activity for visible cards
 
 - Read personal ratings and watchlist rows for the current page and keep confirmed results in the current tab. Watched and unwatched filters load all personal ratings. Watchlist filters also load the full watchlist so they can exclude rated films. Filters wait for complete results and offer a retry on failure. Card actions confirm current state before writing.
