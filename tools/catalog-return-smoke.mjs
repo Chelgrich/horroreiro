@@ -36,6 +36,14 @@ assert.deepEqual(cachedRatings, { revision: 'rating-4', rows: ratingRows });
 assert.deepEqual(cachedReviews, { revision: 'review-4', rows: [] });
 await cache.writeSharedCatalogSummary('ratings', 'broken', [{ movie_id: 'public-movie' }]);
 assert.equal(await cache.readSharedCatalogSummary('ratings'), null, 'Invalid aggregates must be fetched again');
+const neighborLinks = { id: 'public-movie', kinopoisk_url: null, imdb_url: 'https://imdb.com/title/tt123/',
+  letterboxd_url: null, rottentomatoes_url: null };
+const editedLinks = { ...neighborLinks, id: 'edited', imdb_url: null };
+await cache.writeSharedCatalogLinks('shared', [neighborLinks, editedLinks]);
+const cachedLinks = await cache.readSharedCatalogLinks();
+assert.deepEqual(cachedLinks, { revision: 'shared', rows: [neighborLinks, editedLinks] });
+await cache.writeSharedCatalogLinks('shared', [{ id: 'bad-entry' }]);
+assert.equal(await cache.readSharedCatalogLinks(), null, 'An incomplete link projection must be fetched again');
 delete globalThis.caches;
 
 const ranges = [];
@@ -96,6 +104,7 @@ const revisionReads = [];
 const revisionEvents = [];
 let revisionResponse = { data: { movie_index: 'first', ratings: 'rating-1', reviews: 'review-1' } };
 let firstPageResponse = null;
+const sharedWrites = [];
 const initialLoadSandbox = vm.createContext({
   container: { querySelector: () => null }, moviesLoadedSuccessfully: false, shouldFadeCatalogAfterSkeleton: false,
   currentUser: null, catalogMovieIndexRevision: null, AbortController,
@@ -121,12 +130,16 @@ const initialLoadSandbox = vm.createContext({
   },
   loadCatalogPageMovieLinks: () => { linkReads += 1; },
   catalogReturnCacheTools: {
-    readSharedCatalogIndex: async () => cachedIndex,
+    readSharedCatalogIndex: async () => ({ ...cachedIndex, movies: sharedMovies }),
+    readSharedCatalogLinks: async () => cachedLinks,
+    writeSharedCatalogIndex: (revision, movies) => sharedWrites.push({ revision, movies }),
+    writeSharedCatalogLinks: (revision, rows) => sharedWrites.push({ revision, rows }),
     readSharedCatalogSummary: async kind => {
       revisionEvents.push(kind);
       return kind === 'ratings' ? cachedRatings : cachedReviews;
     }
   },
+  getPublicCatalogClient: () => ({}),
   supabaseClient: { rpc(name, args, options) {
     if (name === 'get_catalog_first_page') {
       assert.equal(options.get, true);
@@ -176,7 +189,7 @@ const initialLoadSandbox = vm.createContext({
   shouldAwaitUserStateForCatalogLoad: () => false, shouldUseAuthenticatedUi: () => false,
   fetchCatalogUserState: async () => {}, refreshDynamicFilterOptions() {}, persistCatalogSessionSnapshot() {}
 });
-for (const name of ['applyCatalogMovieIndex', 'readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks']) {
+for (const name of ['applyCatalogMovieIndex', 'readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks', 'persistSharedCatalogLinks']) {
   vm.runInContext(functionSource(name), initialLoadSandbox);
 }
 initialLoadSandbox.scheduleCatalogPageMovieLinks();
@@ -281,7 +294,8 @@ firstPageResponse = { movie_index: 'newer', movies: firstPage };
 const sharedLoad = await initialLoadSandbox.reloadCatalogData(sharedLoadOptions);
 assert.equal(revisionReads.length, 1);
 assert.equal(movieReads.length, readsBeforeShared, 'A verified shared index skips both movie queries');
-assert.equal(initialLoadSandbox.allMovies, cachedIndex.movies);
+assert.equal(initialLoadSandbox.allMovies, sharedMovies);
+assert.equal(initialLoadSandbox.catalogMovieLinksById.get('public-movie').row, cachedLinks.rows[0]);
 assert.equal(sharedLoad.revisions.ratings, 'rating-4');
 assert.equal(sharedLoad.sharedRatings, cachedRatings);
 assert.equal(sharedLoad.sharedReviews, cachedReviews);
@@ -292,6 +306,18 @@ const withEarlierRevision = await initialLoadSandbox.reloadCatalogData({
 assert.equal(withEarlierRevision.sharedRatings, false);
 assert.equal(withEarlierRevision.sharedReviews, false);
 
+sharedMovies.push({ id: 'edited', title: 'Cached edited movie' });
+changedRows = [{ ...editedLinks, imdb_url: 'https://imdb.com/title/tt456/', title: 'Edited movie' }];
+revisionResponse = { data: { movie_index: 'linked-edit', ratings: 'rating-4', reviews: 'review-4', movie_ids: ['edited'] } };
+await initialLoadSandbox.reloadCatalogData(sharedLoadOptions);
+assert.equal(movieReads.length, readsBeforeShared, 'A known shared edit needs only the changed movie');
+assert.equal(initialLoadSandbox.catalogMovieLinksById.get('public-movie').row, cachedLinks.rows[0]);
+assert.equal(initialLoadSandbox.catalogMovieLinksById.get('edited').row.imdb_url, changedRows[0].imdb_url);
+assert.equal(Object.hasOwn(sharedWrites[0].movies[1], 'imdb_url'), false, 'The republished index must remain compact');
+assert.equal(sharedWrites[1].revision, 'linked-edit');
+assert.equal(sharedWrites[1].rows.length, 2);
+
+revisionResponse.data.movie_ids = null;
 revisionResponse.data.movie_index = 'newer';
 await initialLoadSandbox.reloadCatalogData(sharedLoadOptions);
 assert.equal(movieReads.at(-1), 'newer', 'A mismatched shared index follows the normal startup path');

@@ -31,48 +31,60 @@ function notifyError(onError, error) {
 const sharedCatalogCacheName = 'horroreiro-public-catalog';
 const sharedIndexKey = '/catalog-index';
 const sharedIndexVersion = 1;
+const sharedLinksKey = '/catalog-links-v1';
 
-export async function readSharedCatalogIndex() {
+async function readSharedCatalogEntry(key) {
   try {
-    const response = await globalThis.caches?.match(sharedIndexKey, { cacheName: sharedCatalogCacheName });
-    const index = await response?.json();
-    return index?.version === sharedIndexVersion && typeof index.revision === 'string' && index.revision &&
-      Array.isArray(index.movies) && index.movies.every(movie => typeof movie?.id === 'string' && movie.id)
-      ? index : null;
+    const response = await globalThis.caches?.match(key, { cacheName: sharedCatalogCacheName });
+    return await response?.json();
   } catch {
     return null;
   }
 }
 
-export async function writeSharedCatalogIndex(revision, movies) {
+async function writeSharedCatalogEntry(key, entry) {
   try {
     const cache = await globalThis.caches?.open(sharedCatalogCacheName);
-    await cache?.put(sharedIndexKey, new Response(JSON.stringify({ version: sharedIndexVersion, revision, movies })));
+    await cache?.put(key, new Response(JSON.stringify(entry)));
   } catch {
     // The catalog can load normally when browser storage is unavailable or full.
   }
 }
 
-export async function readSharedCatalogSummary(kind) {
-  try {
-    const response = await globalThis.caches?.match(`/catalog-summary-v1/${kind}`, { cacheName: sharedCatalogCacheName });
-    const summary = await response?.json();
-    return typeof summary?.revision === 'string' && summary.revision && Array.isArray(summary.rows) &&
-      summary.rows.every(row => typeof row?.movie_id === 'string' && row.movie_id &&
-        (kind !== 'ratings' || [row.average_rating, row.votes_count, row.rating_sum].every(Number.isFinite)))
-      ? summary : null;
-  } catch {
-    return null;
-  }
+export async function readSharedCatalogIndex() {
+  const index = await readSharedCatalogEntry(sharedIndexKey);
+  return index?.version === sharedIndexVersion && typeof index.revision === 'string' && index.revision &&
+    Array.isArray(index.movies) && index.movies.every(movie => typeof movie?.id === 'string' && movie.id)
+    ? index : null;
 }
 
-export async function writeSharedCatalogSummary(kind, revision, rows) {
-  try {
-    const cache = await globalThis.caches?.open(sharedCatalogCacheName);
-    await cache?.put(`/catalog-summary-v1/${kind}`, new Response(JSON.stringify({ revision, rows })));
-  } catch {
-    // Sharing is optional when browser storage is unavailable or full.
-  }
+export function writeSharedCatalogIndex(revision, movies) {
+  return writeSharedCatalogEntry(sharedIndexKey, { version: sharedIndexVersion, revision, movies });
+}
+
+export async function readSharedCatalogLinks() {
+  const links = await readSharedCatalogEntry(sharedLinksKey);
+  return typeof links?.revision === 'string' && links.revision && Array.isArray(links.rows) &&
+    links.rows.every(row => typeof row?.id === 'string' && row.id &&
+      [row.kinopoisk_url, row.imdb_url, row.letterboxd_url, row.rottentomatoes_url]
+        .every(value => value === null || typeof value === 'string'))
+    ? links : null;
+}
+
+export function writeSharedCatalogLinks(revision, rows) {
+  return writeSharedCatalogEntry(sharedLinksKey, { revision, rows });
+}
+
+export async function readSharedCatalogSummary(kind) {
+  const summary = await readSharedCatalogEntry(`/catalog-summary-v1/${kind}`);
+  return typeof summary?.revision === 'string' && summary.revision && Array.isArray(summary.rows) &&
+    summary.rows.every(row => typeof row?.movie_id === 'string' && row.movie_id &&
+      (kind !== 'ratings' || [row.average_rating, row.votes_count, row.rating_sum].every(Number.isFinite)))
+    ? summary : null;
+}
+
+export function writeSharedCatalogSummary(kind, revision, rows) {
+  return writeSharedCatalogEntry(`/catalog-summary-v1/${kind}`, { revision, rows });
 }
 
 export function markCatalogFastReturnPending({

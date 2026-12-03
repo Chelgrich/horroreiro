@@ -29,39 +29,48 @@ for (const field of ['kinopoisk_url', 'imdb_url', 'letterboxd_url', 'rottentomat
 let visibleIds = ['one', 'two'];
 let completeLinks;
 const linkQueries = [];
+const linkWrites = [];
+const linkClient = { from: () => ({
+  select() { return this; },
+  in(_field, ids) {
+    linkQueries.push([...ids]);
+    return new Promise(resolve => { completeLinks = resolve; });
+  }
+}) };
 const linkSandbox = vm.createContext({
   console: { warn() {} },
+  catalogMovieIndexRevision: 'links-revision',
   catalogMovieLinksById: new Map(),
   getRenderedCatalogMovieIds: () => visibleIds,
   getCatalogMovieById: id => ({ id }),
   MOVIE_CATALOG_LINKS_SELECT: 'id,kinopoisk_url,imdb_url,letterboxd_url,rottentomatoes_url',
-  supabaseClient: { from: () => ({
-    select() { return this; },
-    in(_field, ids) {
-      linkQueries.push([...ids]);
-      return new Promise(resolve => { completeLinks = resolve; });
-    }
-  }) },
+  getPublicCatalogClient: () => linkClient,
+  catalogReturnCacheTools: { writeSharedCatalogLinks: (revision, rows) => linkWrites.push({ revision, rows }) },
   throwIfSupabaseError(error) { if (error) throw error; },
   container: { querySelectorAll: () => [] },
   getCatalogCardController: () => ({}),
   document: { createElement: () => ({}) },
   syncOpenExternalLinksLayouts() {}, persistCatalogSessionSnapshot() {}
 });
-for (const name of ['needsCatalogMovieLinkLookup', 'loadCatalogPageMovieLinks']) {
+for (const name of ['needsCatalogMovieLinkLookup', 'persistSharedCatalogLinks', 'loadCatalogPageMovieLinks']) {
   vm.runInContext(functionSource(name), linkSandbox);
 }
 const firstLinks = linkSandbox.loadCatalogPageMovieLinks();
 await linkSandbox.loadCatalogPageMovieLinks();
 assert.deepEqual(linkQueries, [['one', 'two']], 'Visible cards share one in-flight links batch');
-completeLinks({ data: [{ id: 'one', imdb_url: 'https://example.test/one' }] });
+const firstLink = { id: 'one', kinopoisk_url: null, imdb_url: 'https://example.test/one', letterboxd_url: null, rottentomatoes_url: null };
+completeLinks({ data: [firstLink] });
 await firstLinks;
+assert.equal(linkWrites[0].revision, 'links-revision');
+assert.equal(linkWrites[0].rows[0], firstLink);
+assert.equal(linkWrites[0].rows.length, 1, 'Only returned public rows may enter shared storage');
 await linkSandbox.loadCatalogPageMovieLinks();
 assert.equal(linkQueries.length, 1, 'Cache both found links and unavailable rows');
 visibleIds = ['three'];
 const failedLinks = linkSandbox.loadCatalogPageMovieLinks();
 completeLinks({ error: new Error('Offline') });
 await failedLinks;
+assert.equal(linkWrites.length, 1, 'A failed batch must not publish link data');
 const retriedLinks = linkSandbox.loadCatalogPageMovieLinks({ retry: true });
 completeLinks({ data: [{ id: 'three', imdb_url: 'https://example.test/three' }] });
 await retriedLinks;

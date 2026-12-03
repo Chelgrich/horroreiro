@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-03 — Share public catalog links across tabs
+
+- Reuse links already loaded in another tab after checking the movie index revision. The existing change history lets a new tab load only edited movies while retaining the other links. A missing or unverified cache falls back to the usual reads. The shared movie index stays compact, and shared link reads use the public Supabase role.
+
 ## 2026-12-03 — Share public catalog activity across tabs
 
 - Keep full public rating aggregates and reviewed movie IDs in browser Cache Storage. A new catalog tab reads them before checking the existing revisions and reuses each summary independently when its revision matches. Changed, missing, or unconfirmed summaries use the normal paginated reads. Personal ratings and watchlists keep their session scope.

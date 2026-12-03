@@ -10783,7 +10783,7 @@ async function readCatalogRevisions(previousMovieIndex = null) {
   return revisions;
 }
 
-async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, onFirstPage, firstPage }) {
+async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, onFirstPage, firstPage, refreshSharedIndex = false }) {
   const indexRevision = revisions?.movie_index;
   const previousRevision = catalogMovieIndexRevision;
   if (allowRevisionReuse && indexRevision && indexRevision === previousRevision) return null;
@@ -10791,22 +10791,32 @@ async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, pres
   const changedMovieIds = revisions?.movie_ids;
   if (allowRevisionReuse && indexRevision && previousRevision && previousRevision === revisions.previousMovieIndex &&
       changedMovieIds?.length && changedMovieIds.every(id => getCatalogMovieById(id))) {
+    const client = refreshSharedIndex ? getPublicCatalogClient() : supabaseClient;
     const { data, error } = await runMovieSelectWithOptionalColumns(
-      selectQuery => orderMovieTaxonomy(supabaseClient.from('movies').select(selectQuery).in('id', changedMovieIds)),
+      selectQuery => orderMovieTaxonomy(client.from('movies').select(selectQuery).in('id', changedMovieIds)),
       MOVIE_CATALOG_SELECT
     );
     const changedMovies = new Map((data || []).map(movie => [String(movie.id), movie]));
     if (!error && previousRevision === catalogMovieIndexRevision && changedMovieIds.every(id => changedMovies.has(id))) {
-      allMovies = allMovies.map(movie => changedMovies.get(String(movie.id)) || movie);
       for (const id of changedMovieIds) {
         catalogMovieLinksById.delete(id);
+        if (refreshSharedIndex) {
+          const { kinopoisk_url, imdb_url, letterboxd_url, rottentomatoes_url, ...movie } = changedMovies.get(id);
+          changedMovies.set(id, movie);
+          catalogMovieLinksById.set(id, { row: { id, kinopoisk_url, imdb_url, letterboxd_url, rottentomatoes_url } });
+        }
         moviePosterImagesByMovieId.delete(id);
         moviePosterImagesLoadedByMovieId.delete(id);
         moviePosterImagesLoadPromisesByMovieId.delete(id);
       }
+      allMovies = allMovies.map(movie => changedMovies.get(String(movie.id)) || movie);
       catalogMovieIndexRevision = indexRevision;
       rebuildCatalogMovieMeta();
       markCatalogDataChanged();
+      if (refreshSharedIndex) {
+        void catalogReturnCacheTools.writeSharedCatalogIndex(indexRevision, allMovies);
+        persistSharedCatalogLinks();
+      }
       return new Set(changedMovieIds);
     }
   }
@@ -11468,29 +11478,35 @@ async function reloadCatalogData({
 
   // Check revisions after reading shared entries. Matching the pre-read revision
   // proves it stayed stable through the writer's paginated read.
-  const [sharedIndex, sharedRatings, sharedReviews] = useSharedCatalogData ? await Promise.all([
+  const [sharedIndex, sharedLinks, sharedRatings, sharedReviews] = useSharedCatalogData ? await Promise.all([
     catalogReturnCacheTools.readSharedCatalogIndex(),
+    !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogLinks(),
     !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogSummary('ratings'),
     !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogSummary('reviews')
   ]) : [];
-  if (sharedIndex) catalogRevisionsRequest ??= readCatalogRevisions();
-  const sharedMovies = sharedIndex && (await catalogRevisionsRequest)?.movie_index === sharedIndex.revision
-    ? sharedIndex.movies : null;
-  const firstPageSnapshot = onFirstPage && !sharedMovies ? await readCatalogFirstPage() : null;
+  const sharedLinksMatchIndex = Boolean(sharedLinks && sharedLinks.revision === sharedIndex?.revision);
+  if (sharedIndex) catalogRevisionsRequest ??= readCatalogRevisions(sharedLinksMatchIndex ? sharedIndex.revision : null);
+  const sharedRevisions = sharedIndex ? await catalogRevisionsRequest : null;
+  const canAdvanceSharedIndex = Boolean(sharedLinksMatchIndex && sharedRevisions?.movie_index &&
+    sharedRevisions.previousMovieIndex === sharedIndex.revision && sharedRevisions.movie_ids?.length);
+  const canReuseSharedIndex = Boolean(sharedIndex &&
+    (sharedRevisions?.movie_index === sharedIndex.revision || canAdvanceSharedIndex));
+  const firstPageSnapshot = onFirstPage && !canReuseSharedIndex ? await readCatalogFirstPage() : null;
   // The combined response captures the rows and all versions in one SQL snapshot.
   const revisions = firstPageSnapshot ?? await (catalogRevisionsRequest ?? readCatalogRevisions(allowRevisionReuse ? catalogMovieIndexRevision : null));
-  if (sharedMovies) {
-    catalogMovieLinksById = new Map();
-    applyCatalogMovieIndex(sharedMovies, revisions.movie_index);
+  if (canReuseSharedIndex) {
+    catalogMovieLinksById = new Map(sharedLinksMatchIndex ? sharedLinks.rows.map(row => [row.id, { row }]) : []);
+    applyCatalogMovieIndex(sharedIndex.movies, sharedIndex.revision);
   }
   const canReuse = (revision, saved) => allowRevisionReuse && Boolean(revision) && revision === saved;
   const reuseRatings = canReuse(revisions?.ratings, catalogRatingSummaryRevision);
   const reuseReviews = canReuse(revisions?.reviews, catalogReviewSummaryRevision);
   const [updatedMovieIds] = await Promise.all([
-    sharedMovies ? null : revalidateCatalogMovieIndex(revisions, {
-      allowRevisionReuse,
+    revalidateCatalogMovieIndex(revisions, {
+      allowRevisionReuse: allowRevisionReuse || canReuseSharedIndex,
       onFirstPage,
       firstPage: firstPageSnapshot?.movies,
+      refreshSharedIndex: canAdvanceSharedIndex,
       preserveExistingCatalogOnError: shouldPreserveExistingCatalogOnMovieLoadError
     }),
     deferRatingStats || reuseRatings ? null : fetchMovieRatingStats(revisions?.ratings, sharedRatings),
@@ -14963,8 +14979,16 @@ function scheduleCatalogPageMovieLinks() {
   requestAnimationFrame(() => window.setTimeout(loadCatalogPageMovieLinks, 0));
 }
 
+function persistSharedCatalogLinks() {
+  if (!catalogMovieIndexRevision) return;
+  const rows = [...catalogMovieLinksById.values()].flatMap(({ row }) =>
+    row && Object.hasOwn(row, 'kinopoisk_url') ? [row] : []);
+  if (rows.length) void catalogReturnCacheTools?.writeSharedCatalogLinks(catalogMovieIndexRevision, rows);
+}
+
 async function loadCatalogPageMovieLinks({ retry = false } = {}) {
   const cache = catalogMovieLinksById;
+  const indexRevision = catalogMovieIndexRevision;
   const movieIds = getRenderedCatalogMovieIds().filter(id =>
     needsCatalogMovieLinkLookup(getCatalogMovieById(id)) &&
     (!cache.has(id) || (retry && cache.get(id).failed))
@@ -14975,7 +14999,7 @@ async function loadCatalogPageMovieLinks({ retry = false } = {}) {
   movieIds.forEach(id => cache.set(id, pending));
   let rows;
   try {
-    const { data, error } = await supabaseClient.from('movies')
+    const { data, error } = await getPublicCatalogClient().from('movies')
       .select(MOVIE_CATALOG_LINKS_SELECT)
       .in('id', movieIds);
     throwIfSupabaseError(error);
@@ -14991,6 +15015,7 @@ async function loadCatalogPageMovieLinks({ retry = false } = {}) {
     cache.set(id, rows ? { row: rows.get(id) || { id } } : { failed: true });
     updatedIds.add(id);
   }
+  if (rows?.size && indexRevision === catalogMovieIndexRevision) persistSharedCatalogLinks();
 
   const controller = getCatalogCardController();
   const template = document.createElement('template');
