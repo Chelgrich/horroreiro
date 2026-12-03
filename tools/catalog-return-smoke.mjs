@@ -16,17 +16,26 @@ function functionSource(name) {
 const firstPage = Array.from({ length: 40 }, (_, index) => ({ id: index + 1 }));
 const lastPage = [{ id: 41 }];
 const sharedMovies = [{ id: 'public-movie', title: 'Cached movie' }];
-let cachedResponse;
+const cachedResponses = new Map();
 globalThis.caches = {
-  match: async () => cachedResponse?.clone(),
-  open: async () => ({ put: async (_key, response) => { cachedResponse = response; } })
+  match: async key => cachedResponses.get(key)?.clone(),
+  open: async () => ({ put: async (key, response) => { cachedResponses.set(key, response); } })
 };
 await cache.writeSharedCatalogIndex('shared', sharedMovies);
 const cachedIndex = await cache.readSharedCatalogIndex();
 assert.equal(cachedIndex.revision, 'shared');
 assert.deepEqual(cachedIndex.movies, sharedMovies);
-cachedResponse = new Response('broken');
+cachedResponses.set('/catalog-index', new Response('broken'));
 assert.equal(await cache.readSharedCatalogIndex(), null, 'A broken index must behave as a cache miss');
+const ratingRows = [{ movie_id: 'public-movie', average_rating: 6, votes_count: 2, rating_sum: 12 }];
+await cache.writeSharedCatalogSummary('ratings', 'rating-4', ratingRows);
+await cache.writeSharedCatalogSummary('reviews', 'review-4', []);
+const cachedRatings = await cache.readSharedCatalogSummary('ratings');
+const cachedReviews = await cache.readSharedCatalogSummary('reviews');
+assert.deepEqual(cachedRatings, { revision: 'rating-4', rows: ratingRows });
+assert.deepEqual(cachedReviews, { revision: 'review-4', rows: [] });
+await cache.writeSharedCatalogSummary('ratings', 'broken', [{ movie_id: 'public-movie' }]);
+assert.equal(await cache.readSharedCatalogSummary('ratings'), null, 'Invalid aggregates must be fetched again');
 delete globalThis.caches;
 
 const ranges = [];
@@ -111,7 +120,13 @@ const initialLoadSandbox = vm.createContext({
     revisionEvents.push(Object.entries(params.catalog_revision_check));
   },
   loadCatalogPageMovieLinks: () => { linkReads += 1; },
-  catalogReturnCacheTools: { readSharedCatalogIndex: async () => cachedIndex },
+  catalogReturnCacheTools: {
+    readSharedCatalogIndex: async () => cachedIndex,
+    readSharedCatalogSummary: async kind => {
+      revisionEvents.push(kind);
+      return kind === 'ratings' ? cachedRatings : cachedReviews;
+    }
+  },
   supabaseClient: { rpc(name, args, options) {
     if (name === 'get_catalog_first_page') {
       assert.equal(options.get, true);
@@ -258,7 +273,7 @@ assert.equal(revisionReads.length, firstPageReadCount + 1, 'An unavailable combi
 
 revisionResponse = { data: { movie_index: cachedIndex.revision, ratings: 'rating-4', reviews: 'review-4' } };
 const sharedLoadOptions = {
-  useSharedMovieIndex: true, onFirstPage: rows => firstPageStates.push(rows), deferRatingStats: true, deferReviewSummary: true
+  useSharedCatalogData: true, onFirstPage: rows => firstPageStates.push(rows), deferRatingStats: true, deferReviewSummary: true
 };
 const readsBeforeShared = movieReads.length;
 revisionReads.length = 0;
@@ -268,6 +283,14 @@ assert.equal(revisionReads.length, 1);
 assert.equal(movieReads.length, readsBeforeShared, 'A verified shared index skips both movie queries');
 assert.equal(initialLoadSandbox.allMovies, cachedIndex.movies);
 assert.equal(sharedLoad.revisions.ratings, 'rating-4');
+assert.equal(sharedLoad.sharedRatings, cachedRatings);
+assert.equal(sharedLoad.sharedReviews, cachedReviews);
+assert.deepEqual(revisionEvents.slice(-3, -1), ['ratings', 'reviews'], 'Read shared summaries before requesting the live revision');
+const withEarlierRevision = await initialLoadSandbox.reloadCatalogData({
+  ...sharedLoadOptions, catalogRevisionsRequest: Promise.resolve(revisionResponse.data)
+});
+assert.equal(withEarlierRevision.sharedRatings, false);
+assert.equal(withEarlierRevision.sharedReviews, false);
 
 revisionResponse.data.movie_index = 'newer';
 await initialLoadSandbox.reloadCatalogData(sharedLoadOptions);

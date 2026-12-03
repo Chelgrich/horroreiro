@@ -131,6 +131,7 @@ const sandbox = vm.createContext({
   console: { error() {}, warn() {} },
   setTimeout: callback => setImmediate(callback),
   supabaseClient: { from: query },
+  getPublicCatalogClient: () => ({ from: query }),
   currentUser: { id: 'user-a' },
   allMovies: [], allMovieRatings: [], allMovieWatchlist: [], catalogMovieLinksById: new Map(),
   catalogReviewedMovieIds: new Set(), catalogProfileActivityRatingsByMovieId: new Map(),
@@ -142,7 +143,10 @@ const sandbox = vm.createContext({
   throwIfSupabaseError(error) { if (error) throw error; },
   isMissingOptionalMovieColumnError: () => false,
   getMovieSelectByPurpose: () => 'id,title',
-  catalogReturnCacheTools: { writeSharedCatalogIndex: async (revision, movies) => sharedIndexWrites.push({ revision, movies }) },
+  catalogReturnCacheTools: {
+    writeSharedCatalogIndex: async (revision, movies) => sharedIndexWrites.push({ revision, movies }),
+    writeSharedCatalogSummary: async () => {}
+  },
   readCatalogRevisions: async () => ({ movie_index: liveIndexRevision }),
   ensurePreferredPosterImagesForMovies: async () => {},
   rebuildCatalogMovieMeta() {}, markCatalogDataChanged() {}, rebuildCurrentUserWatchlistIndex() {},
@@ -210,6 +214,20 @@ failPage = { table: 'movie_rating_stats', offset: 0, status: 503, remaining: 1 }
 await sandbox.fetchMovieRatingStats('changed');
 assert.equal(requests.slice(ratingRequestStart).filter(({ offset }) => offset === 0).length, 2);
 assert.equal(sandbox.catalogRatingSummaryRevision, 'changed');
+const savedRatings = { revision: 'changed', rows: [{ movie_id: 'cached', average_rating: 8, votes_count: 1, rating_sum: 8 }] };
+const savedReviews = { revision: 'review-1', rows: [] };
+const requestCountBeforeCacheHit = requests.length;
+await sandbox.fetchMovieRatingStats('changed', savedRatings);
+await sandbox.fetchCatalogReviewSummary('review-1', savedReviews);
+assert.equal(requests.length, requestCountBeforeCacheHit, 'A second tab must skip both matching summary reads');
+assert.equal(sandbox.stats, savedRatings.rows);
+assert.equal(sandbox.catalogReviewedMovieIds.size, 0, 'An empty public review summary is a valid cache hit');
+fixtures.movie_rating_stats = [{ movie_id: 'cached', average_rating: 9, votes_count: 2, rating_sum: 18 }, ...fixtures.movie_rating_stats];
+fixtures.movie_reviews = [{ id: 'new-review', movie_id: 'cached' }];
+await sandbox.fetchMovieRatingStats('new-rating', savedRatings);
+await sandbox.fetchCatalogReviewSummary('new-review', savedReviews);
+assert.equal(sandbox.stats.find(row => row.movie_id === 'cached').average_rating, 9);
+assert.equal(sandbox.catalogReviewedMovieIds.has('cached'), true);
 await sandbox.fetchMovieRatingStatsForMovie('movie-8');
 const confirmedMovie = sandbox.movieStats;
 assert.equal(confirmedMovie.length, 1);

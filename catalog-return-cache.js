@@ -28,13 +28,13 @@ function notifyError(onError, error) {
   }
 }
 
-const sharedIndexCacheName = 'horroreiro-public-catalog';
+const sharedCatalogCacheName = 'horroreiro-public-catalog';
 const sharedIndexKey = '/catalog-index';
 const sharedIndexVersion = 1;
 
 export async function readSharedCatalogIndex() {
   try {
-    const response = await globalThis.caches?.match(sharedIndexKey, { cacheName: sharedIndexCacheName });
+    const response = await globalThis.caches?.match(sharedIndexKey, { cacheName: sharedCatalogCacheName });
     const index = await response?.json();
     return index?.version === sharedIndexVersion && typeof index.revision === 'string' && index.revision &&
       Array.isArray(index.movies) && index.movies.every(movie => typeof movie?.id === 'string' && movie.id)
@@ -46,10 +46,32 @@ export async function readSharedCatalogIndex() {
 
 export async function writeSharedCatalogIndex(revision, movies) {
   try {
-    const cache = await globalThis.caches?.open(sharedIndexCacheName);
+    const cache = await globalThis.caches?.open(sharedCatalogCacheName);
     await cache?.put(sharedIndexKey, new Response(JSON.stringify({ version: sharedIndexVersion, revision, movies })));
   } catch {
     // The catalog can load normally when browser storage is unavailable or full.
+  }
+}
+
+export async function readSharedCatalogSummary(kind) {
+  try {
+    const response = await globalThis.caches?.match(`/catalog-summary-v1/${kind}`, { cacheName: sharedCatalogCacheName });
+    const summary = await response?.json();
+    return typeof summary?.revision === 'string' && summary.revision && Array.isArray(summary.rows) &&
+      summary.rows.every(row => typeof row?.movie_id === 'string' && row.movie_id &&
+        (kind !== 'ratings' || [row.average_rating, row.votes_count, row.rating_sum].every(Number.isFinite)))
+      ? summary : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSharedCatalogSummary(kind, revision, rows) {
+  try {
+    const cache = await globalThis.caches?.open(sharedCatalogCacheName);
+    await cache?.put(`/catalog-summary-v1/${kind}`, new Response(JSON.stringify({ revision, rows })));
+  } catch {
+    // Sharing is optional when browser storage is unavailable or full.
   }
 }
 

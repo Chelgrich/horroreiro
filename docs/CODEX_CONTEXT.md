@@ -282,6 +282,8 @@ The full catalog index excludes external links. After each render, the catalog r
 
 `catalog-return-cache.js` is lazy-loaded on catalog pages and movie detail pages. It owns catalog session/DOM snapshots and their signatures. `app.js` composes and hydrates the snapshots, restores scroll, and applies data updates. A valid same-user snapshot reveals the catalog before background refresh. One Supabase call gates the movie index, public rating aggregates and reviewed movie IDs independently. If the database can identify every affected movie since the saved revision, read those rows with their links, replace them in the index, and invalidate their poster galleries. Recalculate filtering and ordering while retaining unchanged visible list cards when the rest of the render state matches. Missing history or rows requires a full index read and a new batch of visible links. Explicit reload or a failed version check refreshes all three datasets. Viewer data keeps its own refresh logic.
 
+On a new tab, the browser checks the shared public rating and review summaries after reading them from Cache Storage. The existing catalog revision response confirms each entry independently. A revision is captured before a complete paginated read, so checking it after the browser has fetched that entry confirms the read stayed within the same revision. The two queries use the public Supabase role. Cache misses keep the existing loading order for rating and review filters.
+
 Catalog fast-return startup:
 
 - The Russian-poster preference loads gallery rows for the selected catalog page only, after filters and pagination choose its movies. New poster slots hold their dimensions until the shared gallery cache fills; completion updates poster media in place. Warm DOM retains its posters during revalidation and pending slots are excluded from snapshot capture. In-flight gallery batches share per-movie requests, and a forced reload can supersede an older batch.
@@ -356,7 +358,7 @@ Next performance priorities, in order:
 
 1. Completed. Reuse fresh public movie, gallery and rating data from the server HTML on the first interactive render. A signed-in viewer reads only their own rating and watchlist state.
 2. Completed. Revalidate current-build CSS with ETags and return a bodyless `304` on matching requests.
-3. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
+3. Completed. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
 
 Completed performance priorities:
 

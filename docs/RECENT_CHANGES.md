@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-03 — Share public catalog activity across tabs
+
+- Keep full public rating aggregates and reviewed movie IDs in browser Cache Storage. A new catalog tab reads them before checking the existing revisions and reuses each summary independently when its revision matches. Changed, missing, or unconfirmed summaries use the normal paginated reads. Personal ratings and watchlists keep their session scope.
+
 ## 2026-12-03 — Revalidate current-release CSS with ETags
 
 - Allow browsers to keep current-build stylesheets in the HTTP cache and revalidate them with the same content ETags as scripts. A matching request returns a bodyless `304`. A new build uses new stylesheet URLs, and responses for mismatched builds remain `no-store`.

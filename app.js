@@ -11001,9 +11001,20 @@ function createRatingStatsRequest(isCurrent) {
   };
 }
 
-async function fetchMovieRatingStats(summaryRevision = null) {
+let publicCatalogClient;
+
+function getPublicCatalogClient() {
+  publicCatalogClient ??= window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    accessToken: async () => null,
+    global: { fetch: fetchSupabaseThroughSite }
+  });
+  return publicCatalogClient;
+}
+
+async function fetchMovieRatingStats(summaryRevision = null, sharedSummary = null) {
   const { isCurrent } = getAuthSessionController().captureSession();
-  const { data, error } = await fetchAllSupabaseRowsResult(() => supabaseClient
+  const cachedRows = summaryRevision && sharedSummary?.revision === summaryRevision ? sharedSummary.rows : null;
+  const { data, error } = cachedRows ? { data: cachedRows } : await fetchAllSupabaseRowsResult(() => getPublicCatalogClient()
     .from('movie_rating_stats')
     .select('movie_id, average_rating, votes_count, rating_sum')
     .order('movie_id', { ascending: true }), createRatingStatsRequest(isCurrent));
@@ -11018,6 +11029,7 @@ async function fetchMovieRatingStats(summaryRevision = null) {
   applyMovieRatingStatsRows(data || []);
   catalogRatingStatsAvailable = true;
   catalogRatingSummaryRevision = summaryRevision;
+  if (!cachedRows && summaryRevision) void catalogReturnCacheTools?.writeSharedCatalogSummary('ratings', summaryRevision, data || []);
 }
 
 async function fetchMovieRatingStatsForMovie(movieId) {
@@ -11164,9 +11176,10 @@ async function fetchMovieWatchlistForCurrentUser(movieId) {
   markCatalogDataChanged();
 }
 
-async function fetchCatalogReviewSummary(summaryRevision = null) {
+async function fetchCatalogReviewSummary(summaryRevision = null, sharedSummary = null) {
   const { isCurrent } = getAuthSessionController().captureSession();
-  const { data, error } = await fetchAllSupabaseRowsResult(() => supabaseClient
+  const cachedRows = summaryRevision && sharedSummary?.revision === summaryRevision ? sharedSummary.rows : null;
+  const { data, error } = cachedRows ? { data: cachedRows } : await fetchAllSupabaseRowsResult(() => getPublicCatalogClient()
     .from('movie_reviews')
     .select('movie_id')
     .order('id', { ascending: true }));
@@ -11185,11 +11198,12 @@ async function fetchCatalogReviewSummary(summaryRevision = null) {
   );
   catalogReviewSummaryRevision = summaryRevision;
   markCatalogDataChanged();
+  if (!cachedRows && summaryRevision) void catalogReturnCacheTools?.writeSharedCatalogSummary('reviews', summaryRevision, data || []);
 }
 
-async function loadDeferredInitialCatalogReviewSummary(summaryRevision) {
+async function loadDeferredInitialCatalogReviewSummary(summaryRevision, sharedSummary) {
   try {
-    await fetchCatalogReviewSummary(summaryRevision);
+    await fetchCatalogReviewSummary(summaryRevision, sharedSummary);
   } finally {
     initialCatalogReviewSummaryPending = false;
   }
@@ -11434,7 +11448,7 @@ async function reloadCatalogData({
   loadDeferredUserState = true,
   allowRevisionReuse = false,
   catalogRevisionsRequest = null,
-  useSharedMovieIndex = false,
+  useSharedCatalogData = false,
   deferRatingStats = false,
   deferReviewSummary = false,
   onFirstPage = null
@@ -11452,7 +11466,13 @@ async function reloadCatalogData({
     renderMoviesSkeleton(getCatalogSkeletonCardsCount());
   }
 
-  const sharedIndex = useSharedMovieIndex ? await catalogReturnCacheTools.readSharedCatalogIndex() : null;
+  // Check revisions after reading shared entries. Matching the pre-read revision
+  // proves it stayed stable through the writer's paginated read.
+  const [sharedIndex, sharedRatings, sharedReviews] = useSharedCatalogData ? await Promise.all([
+    catalogReturnCacheTools.readSharedCatalogIndex(),
+    !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogSummary('ratings'),
+    !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogSummary('reviews')
+  ]) : [];
   if (sharedIndex) catalogRevisionsRequest ??= readCatalogRevisions();
   const sharedMovies = sharedIndex && (await catalogRevisionsRequest)?.movie_index === sharedIndex.revision
     ? sharedIndex.movies : null;
@@ -11473,8 +11493,8 @@ async function reloadCatalogData({
       firstPage: firstPageSnapshot?.movies,
       preserveExistingCatalogOnError: shouldPreserveExistingCatalogOnMovieLoadError
     }),
-    deferRatingStats || reuseRatings ? null : fetchMovieRatingStats(revisions?.ratings),
-    deferReviewSummary || reuseReviews ? null : fetchCatalogReviewSummary(revisions?.reviews)
+    deferRatingStats || reuseRatings ? null : fetchMovieRatingStats(revisions?.ratings, sharedRatings),
+    deferReviewSummary || reuseReviews ? null : fetchCatalogReviewSummary(revisions?.reviews, sharedReviews)
   ]).finally(() => { catalogLinksDeferredDuringRestore = false; });
 
   const shouldAwaitCatalogUserState = shouldAwaitUserStateForCatalogLoad({
@@ -11492,16 +11512,8 @@ async function reloadCatalogData({
   persistCatalogSessionSnapshot();
 
   const canSkipUnchangedCards = reuseRatings && reuseReviews && !shouldAwaitCatalogUserState;
-  if (shouldAwaitCatalogUserState || !shouldUseAuthenticatedUi()) {
-    return {
-      updatedMovieIds,
-      revisions,
-      canSkipUnchangedCards,
-      didAwaitUserState: true
-    };
-  }
-
-  if (loadDeferredUserState) {
+  const didAwaitUserState = shouldAwaitCatalogUserState || !shouldUseAuthenticatedUi();
+  if (!didAwaitUserState && loadDeferredUserState) {
     loadDeferredCatalogUserState({ userIdAtLoadStart });
   }
 
@@ -11509,7 +11521,9 @@ async function reloadCatalogData({
     updatedMovieIds,
     revisions,
     canSkipUnchangedCards,
-    didAwaitUserState: false
+    didAwaitUserState,
+    sharedRatings,
+    sharedReviews
   };
 }
 
@@ -15850,7 +15864,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
       ? new Promise(resolve => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
       : null;
     if (deferReviewSummary) {
-      afterFirstRender.then(() => loadDeferredInitialCatalogReviewSummary(catalogLoadState.revisions?.reviews))
+      afterFirstRender.then(() => loadDeferredInitialCatalogReviewSummary(catalogLoadState.revisions?.reviews, catalogLoadState.sharedReviews))
         .catch(error => console.error('Ошибка фонового обновления сводки рецензий:', error));
     }
 
@@ -15860,7 +15874,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     }
 
     ratingLoad.ready = afterFirstRender
-      .then(() => ratingLoad.isCurrent() && fetchMovieRatingStats(catalogLoadState.revisions?.ratings))
+      .then(() => ratingLoad.isCurrent() && fetchMovieRatingStats(catalogLoadState.revisions?.ratings, catalogLoadState.sharedRatings))
       .catch(error => {
         console.error('Ошибка фоновой загрузки статистики оценок:', error);
       })
@@ -15893,7 +15907,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     awaitUserState: shouldAwaitInitialUserCatalogState,
     loadDeferredUserState: false,
     catalogRevisionsRequest,
-    useSharedMovieIndex: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom &&
+    useSharedCatalogData: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom &&
       performance.getEntriesByType('navigation')[0]?.type !== 'reload',
     deferRatingStats,
     deferReviewSummary,
