@@ -354,7 +354,7 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Reuse public movie data already read for server HTML. Keep a compact live read for ratings, viewer state, and any missing fields. Verify edit freshness and the initial poster.
+1. Completed. Reuse fresh public movie, gallery and rating data from the server HTML on the first interactive render. A signed-in viewer reads only their own rating and watchlist state.
 2. Extend current-build ETag revalidation to CSS and verify a bodyless 304 on repeat requests.
 3. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
 

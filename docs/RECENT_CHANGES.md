@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-03 — Reuse public movie data from the document
+
+- Read the public detail payload once for each browser document and reuse it during interactive startup. Browser HTML is served with no-store to show edits on the first new visit. Viewer rating and watchlist rows are read separately under the active session. Stale or missing seeds use the existing detail path, and social previews keep their existing cache.
+
 ## 2026-12-03 — Reduce catalog poster transfer size
 
 - Request quality 80 for the catalog poster variants. Their dimensions, original-image fallback, and poster selection stay the same. Detail and other poster variants keep their existing quality.

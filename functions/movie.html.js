@@ -2,7 +2,8 @@ import {
   createMovieHtmlResponse,
   createMovieSlugRedirect,
   fetchMovieBySlugOrId,
-  fetchMovieRedirectSlug
+  fetchMovieRedirectSlug,
+  isSocialPreviewCrawler
 } from './_seo-utils.js';
 import { fetchNoStoreAsset } from './_response-utils.js';
 
@@ -19,7 +20,7 @@ export async function onRequestGet(context) {
   let movie = null;
 
   try {
-    movie = await fetchMovieBySlugOrId(env, { slug, id });
+    movie = await fetchMovieBySlugOrId(env, { slug, id, forDocument: !isSocialPreviewCrawler(request) });
     const currentSlug = movie?.slug || (!movie && await fetchMovieRedirectSlug(env, slug));
     if (currentSlug) return createMovieSlugRedirect(request, currentSlug, { legacy: true });
   } catch (error) {

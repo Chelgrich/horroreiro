@@ -261,6 +261,55 @@ for (const [htmlPreloads, expectedNewPreloads] of [
 }
 
 const appSource = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+const detailRequests = [];
+const documentMovie = { id: 'public-id', slug: 'public-slug', title: 'From HTML' };
+const detailScope = vm.createContext({
+  APP_BUILD_VERSION: 'fixture-build',
+  document: {
+    querySelector: () => ({ content: 'fixture-build' }),
+    getElementById: () => ({ textContent: JSON.stringify({ movie: documentMovie }) })
+  },
+  currentUser: null,
+  shouldUseAuthenticatedUi: () => Boolean(detailScope.currentUser),
+  isMoviePagePayloadRpcAvailable: true,
+  normalizeMoviePagePayload: JSON.parse,
+  applyMoviePagePayload: ({ movie, current_user_rating }, options) => ({ movie, current_user_rating, ...options }),
+  getAuthSessionController: () => ({ captureSession: () => ({ isCurrent: () => true }) }),
+  supabaseClient: {
+    from(table) {
+      detailRequests.push(table);
+      return this;
+    },
+    select(fields) {
+      assert(!fields.includes('title'), 'Viewer reads must not request public movie fields');
+      return this;
+    },
+    eq(field, value) {
+      detailRequests.push([field, value]);
+      return this;
+    },
+    maybeSingle: async () => ({ data: { movie_ratings: [{ rating: 7 }] } }),
+    rpc: async name => {
+      detailRequests.push(name);
+      return { data: { movie: { ...documentMovie, title: 'Live refresh' } } };
+    }
+  }
+});
+for (const name of ['readDocumentMoviePagePayload', 'fetchMoviePagePayloadByRouteParams']) {
+  const start = appSource.indexOf(`async function ${name}(`);
+  vm.runInContext(appSource.slice(start, appSource.indexOf('\n}', start) + 2), detailScope);
+}
+const detailRoute = { slug: documentMovie.slug };
+assert.equal((await detailScope.fetchMoviePagePayloadByRouteParams(detailRoute, { initialDocument: true })).movie.title, 'From HTML');
+assert.deepEqual(detailRequests, []);
+assert.equal((await detailScope.fetchMoviePagePayloadByRouteParams({ slug: 'other' }, { initialDocument: true })).movie.title, 'Live refresh');
+assert.equal((await detailScope.fetchMoviePagePayloadByRouteParams(detailRoute)).movie.title, 'Live refresh');
+assert.deepEqual(detailRequests.splice(0), ['get_movie_page_payload', 'get_movie_page_payload']);
+detailScope.currentUser = { id: 'viewer' };
+const initialDetail = await detailScope.fetchMoviePagePayloadByRouteParams(detailRoute, { initialDocument: true });
+assert.equal(initialDetail.current_user_rating.rating, 7);
+assert.deepEqual(detailRequests, ['movies', ['id', 'public-id'], ['movie_ratings.user_id', 'viewer'], ['movie_watchlist.user_id', 'viewer']]);
+
 const versionKey = 'horroreiro_app_build_version';
 function bootWithStoredVersion(savedBuildVersion, { denyRead = false, denyWrite = false, isFallback = false } = {}) {
   const storage = { horroreiro_fixture: 'existing preference', 'sb-fixture-auth-token': 'synthetic-session' };

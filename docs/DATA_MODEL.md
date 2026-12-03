@@ -333,7 +333,7 @@ Client code must not use service role secrets. Storage writes should follow exis
 Known RPC:
 
 - `create_notification_test_suite`, admin/test utility for generating notification test data.
-- `get_movie_page_payload`, movie detail payload with rating/watchlist/poster data where available; client falls back to separate `MOVIE_DETAIL_SELECT` queries for public detail pages. The admin edit modal uses `MOVIE_EDITOR_SELECT`.
+- Browser movie HTML contains the public movie row, taxonomy, company and director links, poster gallery and rating aggregate from one live anonymous PostgREST select. On initial hydration the browser checks the route and build, then reuses that data. For signed-in viewers it separately reads only their own rating and watchlist row under RLS. The existing `get_movie_page_payload` and `MOVIE_DETAIL_SELECT` fallbacks still serve missing seeds and live reloads. The admin edit modal uses `MOVIE_EDITOR_SELECT`.
 - `get_person_page_payload`, public person/director page payload where available; client falls back to legacy director-name matching.
 
 Cloudflare Functions:

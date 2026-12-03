@@ -51,6 +51,12 @@ const MOVIE_SELECT = `
 `;
 
 const MOVIE_COMPANY_LINKS_SELECT = 'movie_companies(role,position,companies(id,slug,name))';
+const MOVIE_DOCUMENT_SELECT = `${MOVIE_SELECT},${MOVIE_COMPANY_LINKS_SELECT},
+  runtime_minutes,formats,tags_perceived,release_year,release_month,sort_order,search_aliases,
+  movie_people(role,position,people(id,slug,name_ru,name)),
+  movie_poster_images(movie_id,image_url,position),
+  movie_rating_stats(movie_id,average_rating,votes_count,rating_sum)
+`;
 const SEO_ROW_CACHE = new Map();
 const SEO_ROW_CACHE_TTL_MS = 60000;
 const SEO_ROW_CACHE_LIMIT = 100;
@@ -528,7 +534,15 @@ function getMoviePageSeo(movie) {
 
 function applyMovieSeoToHtml(html, movie) {
   let nextHtml = applyPageSeoToHtml(html, getMoviePageSeo(movie));
-  if (Array.isArray(movie.movie_companies)) {
+  if (Array.isArray(movie.movie_rating_stats)) {
+    const { movie_rating_stats, movie_poster_images, ...fields } = movie;
+    const payload = JSON.stringify({
+      movie: fields,
+      rating_stats: movie_rating_stats[0] || null,
+      poster_images: movie_poster_images
+    }).replace(/</g, '\\u003c');
+    nextHtml = nextHtml.replace('</head>', () => `  <script id="moviePagePayload" type="application/json">${payload}</script>\n</head>`);
+  } else if (Array.isArray(movie.movie_companies)) {
     nextHtml = upsertMetaName(nextHtml, 'movie-company-links', JSON.stringify({
       id: movie.id,
       source: getMoviePageCompanySource(movie),
@@ -570,6 +584,8 @@ function createHtmlResponse(html, assetResponse, { status = 200, cacheControl = 
   headers.set('Cache-Control', cacheControl);
   headers.append('Vary', 'User-Agent');
   headers.delete('Content-Length');
+  headers.delete('Content-Encoding');
+  headers.delete('ETag');
 
   return new Response(html, {
     status,
@@ -593,10 +609,10 @@ async function createMovieHtmlResponse({ env, request, movie, status = 200 }) {
     return createSocialPreviewResponse(getMoviePageSeo(movie), 'Открыть карточку фильма', status);
   }
 
-  return createHtmlResponse(applyMovieSeoToHtml(html, movie), assetResponse, { status });
+  return createHtmlResponse(applyMovieSeoToHtml(html, movie), assetResponse, { status, cacheControl: 'no-store' });
 }
 
-async function fetchMovieBySlugOrId(env, { slug = '', id = '' } = {}) {
+async function fetchMovieBySlugOrId(env, { slug = '', id = '', forDocument = false } = {}) {
   const normalizedSlug = normalizeText(slug);
   const normalizedId = normalizeText(id);
 
@@ -629,6 +645,21 @@ async function fetchMovieBySlugOrId(env, { slug = '', id = '' } = {}) {
     'movie_poster_images.limit': '1'
   };
   const isMissingOptionalRelation = error => ['42P01', '42501', 'PGRST200', 'PGRST205'].includes(error.code);
+  if (forDocument) {
+    try {
+      const [movie] = await fetchSupabaseRows(env, 'movies', {
+        ...paramsWithCompanies,
+        select: MOVIE_DOCUMENT_SELECT,
+        'movie_people.role': 'eq.director',
+        'movie_people.order': 'position.asc',
+        'movie_poster_images.order': 'position.asc,image_url.asc'
+      });
+      return movie || null;
+    } catch (error) {
+      if (!isMissingOptionalRelation(error) && !['42703', 'PGRST204'].includes(error.code)) throw error;
+    }
+  }
+
   return fetchCachedSeoRow(env, 'movies', paramsWithPoster, () => fetchSupabaseRows(env, 'movies', paramsWithPoster)
     .catch(error => {
       if (!isMissingOptionalRelation(error)) throw error;

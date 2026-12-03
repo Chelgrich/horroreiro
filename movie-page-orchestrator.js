@@ -60,6 +60,7 @@ export function createMoviePageOrchestratorController(context = {}) {
     try {
       await bindings.loadByRouteParams(routeParams, {
         warmMovie,
+        initialDocument: true,
         skipRenderIfCacheFresh: Boolean(restoredMovie)
       });
     } catch (error) {
@@ -145,9 +146,10 @@ export function createMoviePageOrchestratorController(context = {}) {
   async function loadMoviePageByRouteParams(routeParams, bindings, {
     warmMovie = null,
     skipUserStateFetch = false,
-    skipRenderIfCacheFresh = false
+    skipRenderIfCacheFresh = false,
+    initialDocument = false
   } = {}) {
-    let movie = await bindings.fetchPayloadByRouteParams(routeParams, { skipUserStateFetch });
+    let movie = await bindings.fetchPayloadByRouteParams(routeParams, { skipUserStateFetch, initialDocument });
     const isMoviePayloadLoadedByRpc = Boolean(movie);
 
     if (!movie) {

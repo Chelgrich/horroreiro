@@ -16884,8 +16884,31 @@ function applyMoviePagePayload(rawPayload, { skipUserStateFetch = false } = {}) 
   return movie;
 }
 
-async function fetchMoviePagePayloadByRouteParams(routeParams, { skipUserStateFetch = false } = {}) {
-  if (!routeParams || !isMoviePagePayloadRpcAvailable) {
+async function readDocumentMoviePagePayload(routeParams, shouldIncludeUserState) {
+  if (document.querySelector('meta[name="app-build-version"]')?.content !== APP_BUILD_VERSION) return null;
+  const payload = normalizeMoviePagePayload(document.getElementById('moviePagePayload')?.textContent);
+  const movie = payload?.movie;
+  if (!movie?.id || (routeParams.slug ? movie.slug !== routeParams.slug : movie.id !== routeParams.id)) return null;
+  if (!shouldIncludeUserState) return applyMoviePagePayload(payload, { skipUserStateFetch: true });
+
+  const viewerId = currentUser.id;
+  const { isCurrent } = getAuthSessionController().captureSession();
+  const { data, error } = await supabaseClient.from('movies')
+    .select('movie_ratings(movie_id,user_id,rating),movie_watchlist(movie_id,user_id)')
+    .eq('id', movie.id)
+    .eq('movie_ratings.user_id', viewerId)
+    .eq('movie_watchlist.user_id', viewerId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return applyMoviePagePayload({
+    ...payload,
+    current_user_rating: data.movie_ratings?.[0],
+    current_user_watchlist: data.movie_watchlist?.[0]
+  }, { skipUserStateFetch: !isCurrent() || currentUser?.id !== viewerId });
+}
+
+async function fetchMoviePagePayloadByRouteParams(routeParams, { skipUserStateFetch = false, initialDocument = false } = {}) {
+  if (!routeParams) {
     return null;
   }
 
@@ -16897,6 +16920,12 @@ async function fetchMoviePagePayloadByRouteParams(routeParams, { skipUserStateFe
   }
 
   const shouldIncludeUserState = Boolean(!skipUserStateFetch && shouldUseAuthenticatedUi());
+  if (initialDocument) {
+    const movie = await readDocumentMoviePagePayload(routeParams, shouldIncludeUserState);
+    if (movie) return movie;
+  }
+  if (!isMoviePagePayloadRpcAvailable) return null;
+
   const { data, error } = await supabaseClient.rpc('get_movie_page_payload', {
     p_movie_id: movieId,
     p_slug: movieSlug,
@@ -17480,7 +17509,8 @@ async function loadDeferredMoviePageSections(movie, { shouldRender = true } = {}
 async function loadMoviePageByRouteParams(routeParams, {
   warmMovie = null,
   skipUserStateFetch = false,
-  skipRenderIfCacheFresh = false
+  skipRenderIfCacheFresh = false,
+  initialDocument = false
 } = {}) {
   return getMoviePageOrchestratorController().loadMoviePageByRouteParams(routeParams, {
     fetchPayloadByRouteParams: fetchMoviePagePayloadByRouteParams,
@@ -17520,7 +17550,8 @@ async function loadMoviePageByRouteParams(routeParams, {
   }, {
     warmMovie,
     skipUserStateFetch,
-    skipRenderIfCacheFresh
+    skipRenderIfCacheFresh,
+    initialDocument
   });
 }
 
