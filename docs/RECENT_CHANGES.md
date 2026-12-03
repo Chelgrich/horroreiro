@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Load personal catalog activity for visible cards
+
+- Read personal ratings and watchlist rows for the current page and keep confirmed results in the current tab. Watched and unwatched filters load all personal ratings. Watchlist filters also load the full watchlist so they can exclude rated films. Filters wait for complete results and offer a retry on failure. Card actions confirm current state before writing.
+
 ## 2026-12-03 — Share public catalog links across tabs
 
 - Reuse links already loaded in another tab after checking the movie index revision. The existing change history lets a new tab load only edited movies while retaining the other links. A missing or unverified cache falls back to the usual reads. The shared movie index stays compact, and shared link reads use the public Supabase role.

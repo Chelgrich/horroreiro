@@ -186,8 +186,7 @@ const initialLoadSandbox = vm.createContext({
     initialLoadSandbox.catalogRatingSummaryRevision = revision;
     return false;
   },
-  shouldAwaitUserStateForCatalogLoad: () => false, shouldUseAuthenticatedUi: () => false,
-  fetchCatalogUserState: async () => {}, refreshDynamicFilterOptions() {}, persistCatalogSessionSnapshot() {}
+  refreshDynamicFilterOptions() {}, persistCatalogSessionSnapshot() {}
 });
 for (const name of ['applyCatalogMovieIndex', 'readCatalogRevisions', 'readCatalogFirstPage', 'revalidateCatalogMovieIndex', 'orderMovieTaxonomy', 'reloadCatalogData', 'scheduleCatalogPageMovieLinks', 'persistSharedCatalogLinks']) {
   vm.runInContext(functionSource(name), initialLoadSandbox);
@@ -336,12 +335,13 @@ const linkCacheSandbox = vm.createContext({
   ]),
   currentUser: null, allMovieWatchlist: [], catalogReviewedMovieIds: new Set(),
   hasPendingInitialCatalogSnapshotData: () => false, getDataMutationStamp: () => '',
+  catalogUserCollections: { ratings: { complete: false }, watchlist: { complete: false } },
   shouldPreferRussianPosters: () => false, canUseCatalogSnapshotForPosterPreference: () => true,
   getCurrentUserMovieRatingSnapshotRows: () => [], getMovieRatingStatsSnapshotRows: () => [],
   rebuildCatalogMovieMeta() {}, applyMovieRatingStatsSnapshotRows() {}, rebuildMovieRatingIndexes() {},
   rebuildCurrentUserWatchlistIndex() {}, markCatalogDataChanged() {}
 });
-for (const name of ['createCatalogSessionSnapshotPayload', 'hydrateCatalogFromSessionSnapshot']) {
+for (const name of ['createCatalogSessionSnapshotPayload', 'hydrateCatalogFromSessionSnapshot', 'createCatalogUserCollections']) {
   vm.runInContext(functionSource(name), linkCacheSandbox);
 }
 const linksSnapshot = JSON.parse(JSON.stringify(linkCacheSandbox.createCatalogSessionSnapshotPayload()));
@@ -354,6 +354,7 @@ assert.equal(linkCacheSandbox.catalogMovieLinksById.get('empty').row.id, 'empty'
 
 const reviewUpdates = [];
 const reviewSandbox = vm.createContext({
+  getMissingCatalogUserFilterCollections: () => [],
   initialCatalogReviewSummaryPending: true, moviesLoadedSuccessfully: true, reviewedOnlyFilter: false,
   fetchCatalogReviewSummary: () => new Promise(resolve => { completeReviews = resolve; }),
   isCatalogPage: () => true, areInitialCatalogRatingStatsPending: () => false,
@@ -465,6 +466,7 @@ assert.equal(layouts, 2, 'An expanded card rerender must also discard the rAF ti
 let catalogMarkup = '<article>already mounted</article>';
 let replacedMarkupCount = 0;
 const warmDomSandbox = vm.createContext({
+  getMissingCatalogUserFilterCollections: () => [],
   container: {
     get innerHTML() { return catalogMarkup; },
     classList: { remove() {} }
@@ -496,6 +498,8 @@ let ratingRenders = 0;
 const messages = [];
 const ratingSandbox = vm.createContext({
   window: {}, console: { error() {} },
+  getAuthSessionController: () => ({ captureSession: () => ({ isCurrent: () => true }) }),
+  ensureCatalogCardUserState: async () => true,
   movieUserStateController: null, movieUserStateControllerPromise: null,
   loadUserStateModule: async () => ({ createMovieUserStateController }),
   currentUser: { id: 'fixture-user' }, allMovieRatings: [], initialCatalogRatingLoad: null,

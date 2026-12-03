@@ -83,6 +83,7 @@ let failPage = null;
 let pausePage = null;
 const fixtures = {};
 let authGeneration = 0;
+let mutationStamp = '';
 const makeRows = count => Array.from({ length: count }, (_, i) => ({
   id: String(i).padStart(5, '0'), movie_id: `movie-${i}`, user_id: 'user-a',
   title: 'Same title', rating: i < 1000 ? 1 : 10, created_at: '2026-01-01', updated_at: '2026-01-01'
@@ -112,7 +113,8 @@ function query(table) {
     async then(resolve, reject) {
       try {
         requests.push({ table, offset, limit, select, orders, embeddedOrders, idCount, isPaged });
-        if (pausePage?.table === table && pausePage.offset === offset) await pausePage.wait;
+        if (pausePage?.table === table && pausePage.offset === offset &&
+            (pausePage.paged === undefined || pausePage.paged === isPaged)) await pausePage.wait;
         if (failPage?.table === table && failPage.offset === offset && failPage.remaining !== 0) {
           if (failPage.remaining > 0) failPage.remaining -= 1;
           return resolve({ data: null, error: { message: 'Page failed' }, status: failPage.status ?? 403 });
@@ -142,6 +144,7 @@ const sandbox = vm.createContext({
   supabaseClient: { from: query },
   getPublicCatalogClient: () => ({ from: query }),
   currentUser: { id: 'user-a' },
+  watchedFilter: { value: '' }, watchlistFilter: { value: '' },
   allMovies: [], allMovieRatings: [], allMovieWatchlist: [], catalogMovieLinksById: new Map(),
   catalogReviewedMovieIds: new Set(), catalogProfileActivityRatingsByMovieId: new Map(),
   CATALOG_PROFILE_ACTIVITY_KEYS: new Set(['ratings', 'watchlist', 'reviews']),
@@ -150,6 +153,7 @@ const sandbox = vm.createContext({
   MOVIE_CATALOG_SELECT: 'id,title', MOVIE_LETTERBOXD_IMPORT_MATCH_SELECT: 'id,title',
   letterboxdImportMatchMovies: null, letterboxdImportMatchMoviesPromise: null,
   throwIfSupabaseError(error) { if (error) throw error; },
+  getDataMutationStamp: () => mutationStamp,
   isMissingOptionalMovieColumnError: () => false,
   getMovieSelectByPurpose: () => 'id,title',
   catalogReturnCacheTools: {
@@ -159,6 +163,7 @@ const sandbox = vm.createContext({
   readCatalogRevisions: async () => ({ movie_index: liveIndexRevision }),
   ensurePreferredPosterImagesForMovies: async () => {},
   rebuildCatalogMovieMeta() {}, markCatalogDataChanged() {}, rebuildCurrentUserWatchlistIndex() {},
+  rebuildMovieRatingIndexes() {},
   shouldUseAuthenticatedUi: () => Boolean(sandbox.currentUser),
   setKnownMovieRatingRows: rows => { sandbox.allMovieRatings = rows; },
   applyMovieRatingStatsRows: rows => { sandbox.stats = rows; },
@@ -172,6 +177,8 @@ const sandbox = vm.createContext({
 vm.runInContext(source.match(/const SUPABASE_ID_QUERY_CHUNK_SIZE = \d+;/)[0], sandbox);
 
 const names = ['fetchAllSupabaseRows', 'runMovieSelectWithOptionalColumns', 'applyCatalogMovieIndex', 'fetchMovies', 'orderMovieTaxonomy',
+  'createCatalogUserCollections', 'getMissingCatalogUserFilterCollections', 'loadCatalogUserCollection',
+  'getMovieUserRatingKey', 'upsertKnownMovieRatingRows',
   'createRatingStatsRequest', 'fetchMovieRatingStats', 'fetchMovieRatingStatsForMovie', 'fetchCurrentUserRatings',
   'fetchMovieWatchlist', 'fetchCatalogReviewSummary', 'getUniqueMovieIdsFromRows',
   'fetchCatalogProfileActivityMovieIds', 'fetchMoviesByIdsWithSelect', 'fetchSupabaseIdBatches', 'fetchLetterboxdImportMatchMovies'];
@@ -316,6 +323,50 @@ for (const [table, loader, stateKey] of [
   pausePage = null;
   fixtures[table] = previousRows;
 }
+
+sandbox.catalogUserCollections = sandbox.createCatalogUserCollections();
+sandbox.allMovieRatings = [];
+sandbox.allMovieWatchlist = [];
+const loadVisible = ids => Promise.all(['ratings', 'watchlist'].map(kind => sandbox.loadCatalogUserCollection(kind, ids)));
+const beforeVisible = requests.length;
+const pageIds = ['movie-0', 'watch-0', 'unrated'];
+await Promise.all([loadVisible(pageIds), loadVisible(pageIds)]);
+assert.deepEqual(requests.slice(beforeVisible).map(({ table, idCount, select }) => [table, idCount, select]), [
+  ['movie_ratings', 3, 'movie_id,rating'], ['movie_watchlist', 3, 'movie_id']
+], 'Both personal reads must be bounded and concurrent callers share pending IDs');
+assert.equal(sandbox.allMovieRatings.length, 1);
+assert.equal(sandbox.allMovieWatchlist.length, 1);
+await loadVisible(['unrated']);
+assert.equal(requests.length, beforeVisible + 2, 'Confirmed absence is a cache hit');
+await loadVisible(['movie-1', 'watch-1']);
+assert.equal(sandbox.allMovieRatings.length, 2, 'Paging must merge personal state rather than drop the previous page');
+
+sandbox.watchedFilter.value = 'unwatched';
+assert.deepEqual(Array.from(sandbox.getMissingCatalogUserFilterCollections()), ['ratings']);
+await sandbox.loadCatalogUserCollection('ratings');
+assert.equal(sandbox.allMovieRatings.length, 2501);
+assert.equal(sandbox.getMissingCatalogUserFilterCollections().length, 0);
+assert.equal(sandbox.catalogUserCollections.watchlist.complete, false, 'Watched filters only need the full ratings');
+sandbox.watchlistFilter.value = 'not_in_watchlist';
+assert.deepEqual(Array.from(sandbox.getMissingCatalogUserFilterCollections()), ['watchlist']);
+failPage = { table: 'movie_watchlist', offset: 1000 };
+assert.equal(await sandbox.loadCatalogUserCollection('watchlist'), false);
+assert.deepEqual(Array.from(sandbox.getMissingCatalogUserFilterCollections()), ['watchlist']);
+assert.equal(sandbox.allMovieWatchlist.length, 2, 'A failed full read leaves the partial rows available');
+failPage = null;
+await sandbox.loadCatalogUserCollection('watchlist');
+assert.equal(sandbox.getMissingCatalogUserFilterCollections().length, 0);
+assert.equal(sandbox.allMovieWatchlist.length, 2501);
+
+sandbox.catalogUserCollections = sandbox.createCatalogUserCollections();
+pausePage = { table: 'movie_ratings', offset: 0, paged: false, wait: new Promise(resolve => { release = resolve; }) };
+const partialDuringEdit = sandbox.loadCatalogUserCollection('ratings', ['movie-0']);
+await new Promise(resolve => setImmediate(resolve));
+mutationStamp = 'new edit';
+release();
+assert.equal(await partialDuringEdit, false, 'An old page response must not overwrite a new local edit');
+assert.equal(sandbox.catalogUserCollections.ratings.loaded.size, 0);
+pausePage = null;
 
 const movies = await sandbox.fetchMoviesByIdsWithSelect(fixtures.movies.map(row => row.id));
 assert.equal(movies.length, 2501, 'Large movie lookups must be split into bounded ID queries');

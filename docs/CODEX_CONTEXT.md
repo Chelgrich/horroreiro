@@ -284,6 +284,8 @@ The full catalog index excludes external links. After each render, the catalog r
 
 On a new tab, the browser checks the shared public rating and review summaries after reading them from Cache Storage. The existing catalog revision response confirms each entry independently. A revision is captured before a complete paginated read, so checking it after the browser has fetched that entry confirms the read stayed within the same revision. The two queries use the public Supabase role. Cache misses keep the existing loading order for rating and review filters.
 
+The personal data layer reads ratings and watchlist rows in ID batches for the current catalog page. Confirmed rows and confirmed absences are reusable during navigation in the same tab. Watched filters require the complete rating collection, and watchlist filters need both full collections since a rated film is excluded from the visible watchlist. Filter counts and pagination wait for the required reads. Session snapshots retain the collection completeness flags for same-viewer restoration. Background revalidation refreshes the applicable scope.
+
 Catalog fast-return startup:
 
 - The Russian-poster preference loads gallery rows for the selected catalog page only, after filters and pagination choose its movies. New poster slots hold their dimensions until the shared gallery cache fills; completion updates poster media in place. Warm DOM retains its posters during revalidation and pending slots are excluded from snapshot capture. In-flight gallery batches share per-movie requests, and a forced reload can supersede an older batch.

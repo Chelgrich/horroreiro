@@ -141,6 +141,7 @@ const bindings = ['setCurrentSessionUser', 'resetNotificationsUnreadCount', 'ref
 const pending = [];
 const badges = [];
 const ctx = vm.createContext({
+  isCatalogPage: () => false,
   currentUser: null, currentUserRole: null, currentUserProfile: null, profileFollowActions: null, profileSettingsController: null,
   notificationsPageController: null, editorPageController: null,
   notificationsUnreadCount: 0, notificationsUnreadUserId: '', notificationsUnreadRefreshPromise: null,

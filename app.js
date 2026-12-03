@@ -577,6 +577,7 @@ let moviePosterImagesDraftDraggedEntryId = null;
 let isMoviePagePayloadRpcAvailable = true;
 let allMovieRatings = [];
 let allMovieWatchlist = [];
+let catalogUserCollections = createCatalogUserCollections();
 let movieRatingStatsByMovieId = new Map();
 let catalogRatingStatsAvailable = false;
 let initialCatalogRatingLoad = null;
@@ -4807,6 +4808,8 @@ function createCatalogSessionSnapshotPayload() {
     ratingSummaryRevision: catalogRatingSummaryRevision,
     reviewSummaryRevision: catalogReviewSummaryRevision,
     movieRatings: getCurrentUserMovieRatingSnapshotRows(),
+    userRatingsComplete: catalogUserCollections.ratings.complete,
+    userWatchlistComplete: catalogUserCollections.watchlist.complete,
     movieRatingStats: getMovieRatingStatsSnapshotRows(),
     ratingStatsAvailable: catalogRatingStatsAvailable,
     movieWatchlist: allMovieWatchlist,
@@ -5750,6 +5753,9 @@ function hydrateCatalogFromSessionSnapshot(snapshot = readCatalogSessionSnapshot
   const snapshotUserId = snapshot.userId || null;
   const activeUserId = currentUser?.id || null;
   const canUseUserScopedData = snapshotUserId === activeUserId;
+  catalogUserCollections = createCatalogUserCollections();
+  catalogUserCollections.ratings.complete = canUseUserScopedData && snapshot.userRatingsComplete === true;
+  catalogUserCollections.watchlist.complete = canUseUserScopedData && snapshot.userWatchlistComplete === true;
 
   allMovies = snapshot.movies || [];
   catalogMovieIndexRevision = snapshot.movieIndexRevision || null;
@@ -5981,7 +5987,7 @@ function replaceCatalogCards(fragment, updatedMovieIds = null) {
 }
 
 function hydrateCatalogDomFromSessionSnapshot(sessionSnapshot) {
-  if (!container || !sessionSnapshot || viewMode?.value !== 'list') {
+  if (!container || !sessionSnapshot || viewMode?.value !== 'list' || getMissingCatalogUserFilterCollections().length) {
     return false;
   }
 
@@ -7819,7 +7825,13 @@ function loadAuthSessionController() {
         authSessionController = module.createAuthSessionController({
           supabaseClient, withAuthRequestTimeout, getCurrentUser: () => currentUser,
           setCurrentSessionUser, loadCurrentSessionData,
-          reloadUserCollections: () => Promise.all([fetchMovieRatings(), fetchMovieWatchlist()]),
+          reloadUserCollections: () => {
+            if (isCatalogPage()) {
+              catalogUserCollections = createCatalogUserCollections();
+              return;
+            }
+            return Promise.all([fetchMovieRatings(), fetchMovieWatchlist()]);
+          },
           hasPendingRecovery: () => getAuthUiController().hasPendingRecovery(),
           isRecoveryEntryPage: () => getAuthUiController().isRecoveryEntryPage(),
           clearLocalRecoverySession,
@@ -10831,24 +10843,16 @@ async function fetchMovieRatings() {
   if (isCurrent()) await fetchCurrentUserRatings();
 }
 
-function hasUserScopedCatalogControlsActive() {
-  return Boolean(
-    shouldUseAuthenticatedUi() &&
-    (
-      watchlistFilter?.value ||
-      watchedFilter?.value
-    )
-  );
+function createCatalogUserCollections() {
+  const collection = () => ({ complete: false, failed: false, full: null, loaded: new Set(), pending: new Map() });
+  return { ratings: collection(), watchlist: collection(), filterRefresh: null };
 }
 
-function hasUserScopedCatalogState(catalogState) {
-  return Boolean(
-    catalogState &&
-    (
-      catalogState.watchlist ||
-      catalogState.watched
-    )
-  );
+function getMissingCatalogUserFilterCollections() {
+  if ((!watchlistFilter?.value && !watchedFilter?.value) || !shouldUseAuthenticatedUi()) return [];
+  // The watchlist excludes films the viewer has already rated.
+  const required = watchlistFilter?.value ? ['ratings', 'watchlist'] : ['ratings'];
+  return required.filter(kind => !catalogUserCollections[kind].complete);
 }
 
 function hasCatalogRatingRange(ratingFrom, ratingTo) {
@@ -10864,12 +10868,14 @@ function areInitialCatalogRatingStatsPending() {
 }
 
 function hasPendingInitialCatalogSnapshotData() {
-  return initialCatalogReviewSummaryPending || areInitialCatalogRatingStatsPending();
+  return initialCatalogReviewSummaryPending || areInitialCatalogRatingStatsPending() ||
+    getMissingCatalogUserFilterCollections().length > 0;
 }
 
 function isCatalogFilterDataPending() {
   return (initialCatalogReviewSummaryPending && reviewedOnlyFilter) ||
-    (areInitialCatalogRatingStatsPending() && isCatalogRatingRangeActive());
+    (areInitialCatalogRatingStatsPending() && isCatalogRatingRangeActive()) ||
+    getMissingCatalogUserFilterCollections().length > 0;
 }
 
 function refreshCatalogAfterInitialRatingStats() {
@@ -10935,68 +10941,92 @@ function getChangedCatalogUserCardMovieIds(previousStateByMovieId) {
     .map(([movieId]) => movieId);
 }
 
-function shouldAwaitUserStateForCatalogLoad({
-  forceAwaitUserState = false
-} = {}) {
-  if (!shouldUseAuthenticatedUi()) {
-    return false;
+async function loadCatalogUserCollection(kind, movieIds = null) {
+  const collection = catalogUserCollections[kind];
+  if (!shouldUseAuthenticatedUi() || collection.complete) return true;
+  if (collection.full) return collection.full;
+
+  const pending = new Set(movieIds?.map(id => collection.pending.get(id)).filter(Boolean));
+  const missing = movieIds?.filter(id => !collection.loaded.has(id) && !collection.pending.has(id));
+  if (missing && !missing.length) return (await Promise.all(pending)).every(Boolean);
+
+  const { isCurrent } = getAuthSessionController().captureSession();
+  const userId = currentUser.id;
+  const mutationStamp = getDataMutationStamp();
+  const ratings = kind === 'ratings';
+  const table = ratings ? 'movie_ratings' : 'movie_watchlist';
+  const createQuery = () => supabaseClient.from(table)
+    .select(ratings ? 'movie_id,rating' : 'movie_id').eq('user_id', userId);
+
+  const request = (async () => {
+    try {
+      const { data, error } = missing
+        ? await fetchSupabaseIdBatches(missing, ids => createQuery().in('movie_id', ids))
+        : await fetchAllSupabaseRowsResult(() => createQuery().order('id', { ascending: true }));
+      if (!isCurrent() || catalogUserCollections[kind] !== collection) return false;
+      if (missing && collection.complete) return true;
+      throwIfSupabaseError(error);
+      if (mutationStamp !== getDataMutationStamp()) return false;
+
+      const rows = data.map(row => ({ ...row, user_id: userId }));
+      const ids = new Set(missing);
+      const replaces = row => row.user_id === userId && (!missing || ids.has(String(row.movie_id)));
+      if (ratings) {
+        upsertKnownMovieRatingRows(rows, replaces);
+      } else {
+        allMovieWatchlist = allMovieWatchlist.filter(row => !replaces(row)).concat(rows);
+        rebuildCurrentUserWatchlistIndex();
+        markCatalogDataChanged();
+      }
+      if (missing) missing.forEach(id => collection.loaded.add(id));
+      else collection.complete = true;
+      return true;
+    } catch (error) {
+      console.warn('Не удалось загрузить данные пользователя для каталога:', error);
+      return false;
+    }
+  })();
+
+  if (missing) {
+    for (const id of missing) collection.pending.set(id, request);
+    pending.add(request);
+    void request.then(() => missing.forEach(id => collection.pending.delete(id)));
+    return (await Promise.all(pending)).every(Boolean);
   }
 
-  return Boolean(
-    forceAwaitUserState ||
-    hasUserScopedCatalogControlsActive()
-  );
+  collection.full = request;
+  const success = await request;
+  collection.full = null;
+  collection.failed = !success;
+  return success;
 }
 
-async function fetchCatalogUserState() {
-  if (!shouldUseAuthenticatedUi()) {
-    await fetchMovieWatchlist();
-    return;
-  }
+async function loadDeferredCatalogUserState(movieIds = getRenderedCatalogMovieIds()) {
+  if (!shouldUseAuthenticatedUi() || !movieIds.length) return;
+  const { isCurrent } = getAuthSessionController().captureSession();
+  const collections = catalogUserCollections;
+  const before = getCatalogUserCardStateByMovieId(movieIds);
 
-  await Promise.all([
-    fetchCurrentUserRatings(),
-    fetchMovieWatchlist()
-  ]);
+  await Promise.all(['ratings', 'watchlist'].map(kind => loadCatalogUserCollection(kind, movieIds)));
+  if (!isCurrent() || catalogUserCollections !== collections) return;
+
+  const visible = new Set(getRenderedCatalogMovieIds());
+  for (const movieId of getChangedCatalogUserCardMovieIds(before)) {
+    if (visible.has(movieId)) rerenderMovieCard(movieId, { preserveCardTop: false, animateStateAppearance: false });
+  }
+  persistCatalogSessionSnapshot();
 }
 
-function loadDeferredCatalogUserState({ userIdAtLoadStart = currentUser?.id || null } = {}) {
-  if (!shouldUseAuthenticatedUi()) {
-    return;
-  }
-
-  const renderedUserStateBeforeLoad = getCatalogUserCardStateByMovieId(getRenderedCatalogMovieIds());
-
-  return fetchCatalogUserState()
-    .then(() => {
-      if (
-        !isCatalogPage() ||
-        userIdAtLoadStart !== (currentUser?.id || null) ||
-        hasUserScopedCatalogControlsActive()
-      ) {
-        return;
-      }
-
-      if (renderedUserStateBeforeLoad.size === 0) {
-        rerenderCatalogAfterDataReload(null, FULL_CATALOG_RERENDER_PRESETS.preserveScrollOnly);
-        persistCatalogSessionSnapshot();
-        return;
-      }
-
-      const changedMovieIds = getChangedCatalogUserCardMovieIds(renderedUserStateBeforeLoad);
-
-      changedMovieIds.forEach(movieId => {
-        rerenderMovieCard(movieId, {
-          preserveCardTop: false,
-          animateStateAppearance: false
-        });
-      });
-
-      persistCatalogSessionSnapshot();
-    })
-    .catch(error => {
-      console.error('Ошибка фоновой загрузки пользовательского слоя каталога:', error);
-    });
+async function ensureCatalogCardUserState(movieId, needsWatchlist = true) {
+  if (!isCatalogPage() || !shouldUseAuthenticatedUi()) return true;
+  const { isCurrent } = getAuthSessionController().captureSession();
+  const ids = [String(movieId)];
+  const required = needsWatchlist ? ['ratings', 'watchlist'] : ['ratings'];
+  const ready = await Promise.all(required.map(kind => loadCatalogUserCollection(kind, ids)));
+  if (!isCurrent()) return false;
+  if (ready.every(Boolean)) return true;
+  showAppMessage('Не удалось загрузить ваши данные для этой карточки. Попробуйте ещё раз.', 'error', true);
+  return false;
 }
 
 function createRatingStatsRequest(isCurrent) {
@@ -11454,8 +11484,6 @@ async function refreshCatalogMovieAfterUpdate(movieId, {
 async function reloadCatalogData({
   showSkeleton = false,
   refreshFilters = true,
-  awaitUserState = false,
-  loadDeferredUserState = true,
   allowRevisionReuse = false,
   catalogRevisionsRequest = null,
   useSharedCatalogData = false,
@@ -11468,8 +11496,6 @@ async function reloadCatalogData({
     !shouldShowCatalogSkeleton &&
     (moviesLoadedSuccessfully || Boolean(container?.querySelector('.movie-card[data-movie-id]')))
   );
-  const userIdAtLoadStart = currentUser?.id || null;
-
   shouldFadeCatalogAfterSkeleton = shouldShowCatalogSkeleton;
 
   if (shouldShowCatalogSkeleton && !container.querySelector('.movie-card-skeleton')) {
@@ -11513,31 +11539,16 @@ async function reloadCatalogData({
     deferReviewSummary || reuseReviews ? null : fetchCatalogReviewSummary(revisions?.reviews, sharedReviews)
   ]).finally(() => { catalogLinksDeferredDuringRestore = false; });
 
-  const shouldAwaitCatalogUserState = shouldAwaitUserStateForCatalogLoad({
-    forceAwaitUserState: awaitUserState
-  });
-
-  if (shouldAwaitCatalogUserState || !shouldUseAuthenticatedUi()) {
-    await fetchCatalogUserState();
-  }
-
   if (refreshFilters) {
     refreshDynamicFilterOptions();
   }
 
   persistCatalogSessionSnapshot();
 
-  const canSkipUnchangedCards = reuseRatings && reuseReviews && !shouldAwaitCatalogUserState;
-  const didAwaitUserState = shouldAwaitCatalogUserState || !shouldUseAuthenticatedUi();
-  if (!didAwaitUserState && loadDeferredUserState) {
-    loadDeferredCatalogUserState({ userIdAtLoadStart });
-  }
-
   return {
     updatedMovieIds,
     revisions,
-    canSkipUnchangedCards,
-    didAwaitUserState,
+    canSkipUnchangedCards: reuseRatings && reuseReviews,
     sharedRatings,
     sharedReviews
   };
@@ -12788,6 +12799,12 @@ function setCurrentSessionUser(user) {
     currentUserRole = null;
     currentUserProfile = null;
     isAdmin = false;
+    if (isCatalogPage()) {
+      catalogUserCollections = createCatalogUserCollections();
+      allMovieRatings = [];
+      allMovieWatchlist = [];
+      markCatalogDataChanged();
+    }
   }
   currentUser = user ?? null;
   if (didChangeViewer) editorPageController?.syncEditorMfa();
@@ -13047,9 +13064,12 @@ async function removeMovieFromWatchlist(movieId) {
 }
 
 async function toggleMovieWatchlist(movieId) {
-  const controller = await ensureMovieUserStateControllerLoaded();
-
-  return controller.toggleMovieWatchlist(movieId);
+  const { isCurrent } = getAuthSessionController().captureSession();
+  const [ready, controller] = await Promise.all([
+    ensureCatalogCardUserState(movieId),
+    ensureMovieUserStateControllerLoaded()
+  ]);
+  if (ready && isCurrent()) return controller.toggleMovieWatchlist(movieId);
 }
 
 async function deleteCurrentUserMovieRating(movieId, previousRating) {
@@ -13076,17 +13096,19 @@ async function deleteCurrentUserMovieRating(movieId, previousRating) {
 }
 
 async function removeUserMovieRating(movieId) {
-  const controller = await getMovieUserStateControllerForRating();
+  const controller = await getMovieUserStateControllerForRating(movieId);
 
   return controller?.removeUserMovieRating(movieId);
 }
 
-async function getMovieUserStateControllerForRating() {
-  const [isCurrent, controller] = await Promise.all([
+async function getMovieUserStateControllerForRating(movieId) {
+  const { isCurrent } = getAuthSessionController().captureSession();
+  const [statsReady, userStateReady, controller] = await Promise.all([
     waitForInitialCatalogRatingState(),
+    ensureCatalogCardUserState(movieId, false),
     ensureMovieUserStateControllerLoaded()
   ]);
-  if (isCurrent) return controller;
+  if (statsReady && userStateReady && isCurrent()) return controller;
 }
 
 async function waitForInitialCatalogRatingState() {
@@ -13327,7 +13349,7 @@ async function upsertCurrentUserMovieRating(movieId, normalizedRating, previousR
 }
 
 async function saveUserMovieRating(movieId, ratingValue) {
-  const controller = await getMovieUserStateControllerForRating();
+  const controller = await getMovieUserStateControllerForRating(movieId);
 
   return controller?.saveUserMovieRating(movieId, ratingValue);
 }
@@ -14654,7 +14676,7 @@ async function handleMovieCardClick(event, {
   const openMobileRatingBtn = target.closest('[data-open-mobile-rating="true"]');
 
   if (openMobileRatingBtn) {
-    if (movie && !openMobileRatingBtn.disabled) {
+    if (movie && !openMobileRatingBtn.disabled && await ensureCatalogCardUserState(movieId, false)) {
       openMobileRatingModal(movie);
     }
 
@@ -15033,6 +15055,40 @@ async function loadCatalogPageMovieLinks({ retry = false } = {}) {
 function loadCatalogPageDetails(pageMovies) {
   void loadCatalogPagePosters(pageMovies);
   scheduleCatalogPageMovieLinks();
+  if (!catalogLinksDeferredDuringRestore) {
+    void loadDeferredCatalogUserState(pageMovies.map(movie => String(movie.id)));
+  }
+}
+
+function loadCatalogUserFiltersOrShowError(missing) {
+  const collections = catalogUserCollections;
+  if (missing.some(kind => collections[kind].failed)) {
+    setCatalogBusyState(false);
+    hideMoviesResultCount();
+    clearCatalogPagination();
+    lastCatalogDomRenderSignature = '';
+    container.innerHTML = `
+      <div class="empty-state">
+        <p role="status">Не удалось загрузить данные для фильтра.</p>
+        <button type="button" class="secondary-button" data-catalog-user-filter-retry>Повторить</button>
+      </div>
+    `;
+    container.querySelector('[data-catalog-user-filter-retry]').addEventListener('click', () => {
+      missing.forEach(kind => { collections[kind].failed = false; });
+      renderMovies();
+    });
+    return;
+  }
+
+  setCatalogBusyState(true);
+  if (collections.filterRefresh) return;
+  const { isCurrent } = getAuthSessionController().captureSession();
+  collections.filterRefresh = Promise.all(missing.map(kind => loadCatalogUserCollection(kind))).then(() => {
+    collections.filterRefresh = null;
+    if (!isCurrent() || catalogUserCollections !== collections) return;
+    refreshDynamicFilterOptions();
+    preserveWindowScrollPosition(renderMovies);
+  });
 }
 
 function renderCatalogMovieCards(pageMovies, cardRenderContext, { loadPageDetails, updatedMovieIds = null }) {
@@ -15092,6 +15148,12 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
 
   renderActiveFilterChips();
   syncQuickPresetButtons();
+
+  const missingUserCollections = getMissingCatalogUserFilterCollections();
+  if (missingUserCollections.length) {
+    loadCatalogUserFiltersOrShowError(missingUserCollections);
+    return;
+  }
 
   if (isCatalogFilterDataPending()) {
     setCatalogBusyState(true);
@@ -15763,16 +15825,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     }
   }
 
-  const shouldAwaitInitialUserCatalogState = Boolean(
-    shouldUseAuthenticatedUi() &&
-    (
-      AUTH_REQUIRED_CATALOG_PRESET_KEYS.has(routePresetKey) ||
-      hasUserScopedCatalogState(initialCatalogUrlState) ||
-      hasUserScopedCatalogState(storedCatalogStateForInitialLoad) ||
-      hasUserScopedCatalogControlsActive()
-    )
-  );
-
   bindSharedAuthStateListener({
     onAfterAuthSync: async () => {
       applySavedCatalogState();
@@ -15780,14 +15832,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
       syncCatalogAfterAuthChange();
     }
   });
-
-  const loadDeferredInitialUserState = catalogLoadState => {
-    if (catalogLoadState?.didAwaitUserState || !shouldUseAuthenticatedUi()) {
-      return;
-    }
-
-    return loadDeferredCatalogUserState({ userIdAtLoadStart: currentUser?.id || null });
-  };
 
   const refreshHydratedCatalogInBackground = ({ fromBackForwardCache = false } = {}) => {
     const userIdAtRefreshStart = currentUser?.id || null;
@@ -15804,9 +15848,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
         const previousRenderState = getCatalogRenderStateSignature();
         const backgroundCatalogLoadState = await reloadCatalogData({
           showSkeleton: false,
-          refreshFilters: true,
-          awaitUserState: shouldAwaitInitialUserCatalogState,
-          loadDeferredUserState: false,
+          refreshFilters: false,
           catalogRevisionsRequest: fromBackForwardCache ? null : catalogRevisionsRequest,
           allowRevisionReuse: fromBackForwardCache || performance.getEntriesByType('navigation')[0]?.type !== 'reload'
         });
@@ -15815,19 +15857,24 @@ async function initCatalogPage({ onShellReady = null } = {}) {
           return;
         }
 
+        catalogUserCollections = createCatalogUserCollections();
+        await Promise.all(getMissingCatalogUserFilterCollections().map(kind => loadCatalogUserCollection(kind)));
+        if (userIdAtRefreshStart !== (currentUser?.id || null)) return;
+        refreshDynamicFilterOptions();
+
         const refreshedCatalogSignature = getCatalogDataSignatureHash(createCatalogSessionSnapshotPayload());
         const canReuseHydratedCatalog = previousSignature && previousSignature === refreshedCatalogSignature;
 
         const { updatedMovieIds, canSkipUnchangedCards } = backgroundCatalogLoadState;
-        if (!canReuseHydratedCatalog || updatedMovieIds) {
+        if (!canReuseHydratedCatalog || updatedMovieIds || getMissingCatalogUserFilterCollections().length) {
           const canPatchCards = canSkipUnchangedCards && previousRenderState === getCatalogRenderStateSignature();
           preserveWindowScrollPosition(() => renderMovies({ updatedMovieIds: canPatchCards ? updatedMovieIds : null }));
         } else {
           scheduleCatalogPageMovieLinks();
+          void loadDeferredCatalogUserState();
         }
 
         updateFiltersButtonLabel();
-        loadDeferredInitialUserState(backgroundCatalogLoadState);
       } catch (error) {
         console.error('Ошибка фонового обновления каталога после тёплого старта:', error);
       }
@@ -15893,10 +15940,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
         .catch(error => console.error('Ошибка фонового обновления сводки рецензий:', error));
     }
 
-    if (!ratingLoad) {
-      loadDeferredInitialUserState(catalogLoadState);
-      return;
-    }
+    if (!ratingLoad) return;
 
     ratingLoad.ready = afterFirstRender
       .then(() => ratingLoad.isCurrent() && fetchMovieRatingStats(catalogLoadState.revisions?.ratings, catalogLoadState.sharedRatings))
@@ -15907,7 +15951,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
         ratingLoad.statsPending = false;
         if (!ratingLoad.isCurrent() || !isCatalogPage()) return;
         refreshCatalogAfterInitialRatingStats();
-        return loadDeferredInitialUserState(catalogLoadState);
       })
       .catch(error => console.error('Ошибка обновления карточек каталога:', error))
       .finally(() => {
@@ -15929,8 +15972,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   const catalogLoadState = await reloadCatalogData({
     showSkeleton: !(hydrationState.didHydrateCatalogFromSnapshot || canKeepEarlyDom),
     refreshFilters: false,
-    awaitUserState: shouldAwaitInitialUserCatalogState,
-    loadDeferredUserState: false,
     catalogRevisionsRequest,
     useSharedCatalogData: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom &&
       performance.getEntriesByType('navigation')[0]?.type !== 'reload',
@@ -15964,6 +16005,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
 
   if (canReuseHydratedCatalog) {
     scheduleCatalogPageMovieLinks();
+    void loadDeferredCatalogUserState();
     updateFiltersButtonLabel();
     finishInitialCatalogLoad(catalogLoadState);
     return;
