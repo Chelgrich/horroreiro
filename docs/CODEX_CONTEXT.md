@@ -267,7 +267,7 @@ Profile ranking note:
 
 On a cold start without an effective rating range, `initCatalogPage()` starts the aggregate rating read after the first catalog render. Rating filters and month rating sorting require a confirmed aggregate snapshot. A failed refresh keeps confirmed values and their revision. If both attempts fail without confirmed data, rating summaries show unavailable, month sorting stays disabled, and a rating-filtered catalog shows an error state. The aggregate read has a single retry budget for transient transport failures across all its pages. Detail cards follow the same retry policy and keep their last confirmed aggregate, including a verified zero-vote result.
 
-The initial catalog also defers the review ID summary until after render when the effective review filter is off. A review filter selected while the read is pending waits for the full set of IDs before updating results or filter counts. Catalog snapshots wait for both deferred summaries.
+The catalog reads the review ID summary only with the review filter active, including direct preset URLs. The filter waits for the complete ID set before updating results or counts. Same-tab snapshots and the cross-tab cache can supply the last confirmed set after checking its revision. An ordinary catalog snapshot does not wait for review data.
 
 The full catalog index excludes external links. After each render, the catalog requests missing links for the visible IDs and updates only those card sections. A new tab can reuse the public link rows from Cache Storage after the existing movie-index revision check. When revision history identifies the edited movies, the tab fetches only those rows and publishes the updated compact index and links. Missing history uses the regular catalog reload.
 
@@ -361,9 +361,8 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Read the reviewed movie IDs on demand when the catalog filter needs them.
-2. Measure repeated public catalog reads across visitors and evaluate a shared server cache with freshness checks after edits.
-3. Keep the authentication redirect handler available on startup and load form-only code when the user opens a form.
+1. Measure repeated public catalog reads across visitors and evaluate a shared server cache with freshness checks after edits.
+2. Keep the authentication redirect handler available on startup and load form-only code when the user opens a form.
 
 Completed performance priorities:
 
@@ -381,6 +380,7 @@ Completed performance priorities:
 12. Completed. Include the selected Russian poster URL in catalog rows and reuse it during preference changes.
 13. Completed. Start first-page data before interface scripts and plan other catalog reads independently of rendering modules.
 14. Completed. Read public rating aggregates for the visible catalog cards. Preserve a separate complete summary for rating ranges and monthly rating sorting.
+15. Completed. Read all reviewed movie IDs only when the catalog's review filter needs them.
 
 Earlier optimization work:
 

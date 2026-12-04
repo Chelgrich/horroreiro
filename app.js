@@ -551,6 +551,7 @@ let catalogFullIndexRequest = null;
 let catalogRatingSummaryRevision = null;
 let catalogRatingRevisionHint = null;
 let catalogReviewSummaryRevision = null;
+let catalogReviewRevisionHint = null;
 let catalogLinksDeferredDuringRestore = false;
 let catalogMovieLinksById = new Map();
 let catalogMoviesById = new Map();
@@ -590,7 +591,8 @@ let movieRatingByMovieAndUserKey = new Map();
 let currentUserRatingsByMovieId = new Map();
 let currentUserWatchlistMovieIds = new Set();
 let catalogReviewedMovieIds = new Set();
-let initialCatalogReviewSummaryPending = false;
+let catalogReviewSummaryAvailable = false;
+let catalogReviewSummaryRequest = null;
 let reviewedOnlyFilter = false;
 let editingMovieId = null;
 let isModalOpen = false;
@@ -4842,6 +4844,7 @@ function createCatalogSessionSnapshotPayload() {
     movieRatingStats: getMovieRatingStatsSnapshotRows(),
     ratingStatsAvailable: catalogRatingStatsAvailable,
     movieWatchlist: allMovieWatchlist,
+    reviewSummaryAvailable: catalogReviewSummaryAvailable,
     reviewedMovieIds: Array.from(catalogReviewedMovieIds)
   };
 }
@@ -5793,6 +5796,8 @@ function hydrateCatalogFromSessionSnapshot(snapshot = readCatalogSessionSnapshot
   catalogRatingSummaryRevision = snapshot.ratingSummaryRevision || null;
   catalogRatingRevisionHint = catalogRatingSummaryRevision;
   catalogReviewSummaryRevision = snapshot.reviewSummaryRevision || null;
+  catalogReviewRevisionHint = catalogReviewSummaryRevision;
+  catalogReviewSummaryAvailable = snapshot.reviewSummaryAvailable === true || Boolean(catalogReviewSummaryRevision);
   moviesLoadedSuccessfully = allMovies.length > 0;
   rebuildCatalogMovieMeta();
   applyMovieRatingStatsSnapshotRows(snapshot.movieRatingStats);
@@ -10824,6 +10829,7 @@ async function readCatalogPage(page, firstPageRequest = null) {
 
 function applyCatalogMovieWindow(snapshot, sharedLinks) {
   catalogRatingRevisionHint = snapshot.ratings ?? catalogRatingRevisionHint;
+  catalogReviewRevisionHint = snapshot.reviews ?? catalogReviewRevisionHint;
   const revision = snapshot.movie_index || null;
   if (!revision || revision !== catalogMovieIndexRevision) {
     catalogMovieLinksById = new Map();
@@ -10939,12 +10945,12 @@ function areInitialCatalogRatingStatsPending() {
 }
 
 function hasPendingInitialCatalogSnapshotData() {
-  return initialCatalogReviewSummaryPending || areInitialCatalogRatingStatsPending() ||
+  return isCatalogReviewSummaryPending() || areInitialCatalogRatingStatsPending() ||
     getMissingCatalogUserFilterCollections().length > 0;
 }
 
 function isCatalogFilterDataPending() {
-  return (initialCatalogReviewSummaryPending && reviewedOnlyFilter) ||
+  return isCatalogReviewSummaryPending() ||
     (areInitialCatalogRatingStatsPending() && isCatalogRatingRangeActive()) ||
     getMissingCatalogUserFilterCollections().length > 0;
 }
@@ -11341,9 +11347,14 @@ async function fetchMovieWatchlistForCurrentUser(movieId) {
   markCatalogDataChanged();
 }
 
-async function fetchCatalogReviewSummary(summaryRevision = null, sharedSummary = null) {
-  const { isCurrent } = getAuthSessionController().captureSession();
-  const cachedRows = summaryRevision && sharedSummary?.revision === summaryRevision ? sharedSummary.rows : null;
+function isCatalogReviewSummaryPending() {
+  return Boolean(reviewedOnlyFilter && catalogReviewSummaryRequest?.pending && catalogReviewSummaryRequest.isCurrent());
+}
+
+async function fetchCatalogReviewSummary(summaryRevision, isCurrent) {
+  const cached = summaryRevision && await catalogReturnCacheTools.readSharedCatalogSummary('reviews');
+  if (!isCurrent()) return;
+  const cachedRows = cached && cached.revision === summaryRevision ? cached.rows : null;
   const { data, error } = cachedRows ? { data: cachedRows } : await fetchAllSupabaseRowsResult(() => getPublicCatalogClient()
     .from('movie_reviews')
     .select('movie_id')
@@ -11351,7 +11362,6 @@ async function fetchCatalogReviewSummary(summaryRevision = null, sharedSummary =
 
   if (!isCurrent()) return;
   if (error) {
-    catalogReviewSummaryRevision = null;
     console.error('Ошибка загрузки сводки рецензий:', error);
     return;
   }
@@ -11362,25 +11372,46 @@ async function fetchCatalogReviewSummary(summaryRevision = null, sharedSummary =
       .filter(Boolean)
   );
   catalogReviewSummaryRevision = summaryRevision;
+  catalogReviewSummaryAvailable = true;
   markCatalogDataChanged();
   if (!cachedRows && summaryRevision) void catalogReturnCacheTools?.writeSharedCatalogSummary('reviews', summaryRevision, data || []);
 }
 
-async function loadDeferredInitialCatalogReviewSummary(summaryRevision, sharedSummary) {
-  try {
-    await fetchCatalogReviewSummary(summaryRevision, sharedSummary);
-  } finally {
-    initialCatalogReviewSummaryPending = false;
-  }
-  if (!isCatalogPage() || !moviesLoadedSuccessfully) return;
+function requestCatalogReviewSummary() {
+  const revision = catalogReviewRevisionHint;
+  if (catalogReviewSummaryAvailable && (!revision || revision === catalogReviewSummaryRevision)) return null;
+  const active = catalogReviewSummaryRequest;
+  if (active?.revision === revision && active.isCurrent()) return active;
 
-  if (reviewedOnlyFilter) {
-    refreshDynamicFilterOptions();
-    preserveWindowScrollPosition(renderMovies);
-  } else {
-    refreshCatalogDomSnapshotDataSignature();
+  const { isCurrent: isSessionCurrent } = getAuthSessionController().captureSession();
+  const request = { revision, pending: true, isCurrent: () =>
+    isSessionCurrent() && catalogReviewSummaryRequest === request && catalogReviewRevisionHint === revision };
+  catalogReviewSummaryRequest = request;
+  request.ready = fetchCatalogReviewSummary(revision, request.isCurrent)
+    .catch(error => console.error('Ошибка загрузки сводки рецензий:', error))
+    .finally(() => { request.pending = false; });
+  return request;
+}
+
+function prepareCatalogReviewFilter() {
+  if (!reviewedOnlyFilter) {
+    if (catalogReviewSummaryRequest?.pending === false) catalogReviewSummaryRequest = null;
+    return;
   }
-  persistCatalogSessionSnapshot();
+
+  const request = requestCatalogReviewSummary();
+  if (!request?.pending || request.refreshOnReady) return;
+  request.refreshOnReady = true;
+  void request.ready.then(() => {
+    if (!request.isCurrent()) return;
+    if (reviewedOnlyFilter) {
+      refreshDynamicFilterOptions();
+      preserveWindowScrollPosition(renderMovies);
+    } else {
+      refreshCatalogDomSnapshotDataSignature();
+    }
+    persistCatalogSessionSnapshot();
+  }).catch(error => console.error('Ошибка обновления фильтра рецензий:', error));
 }
 
 function getUniqueMovieIdsFromRows(rows = []) {
@@ -11617,11 +11648,10 @@ async function readCatalogLoadData({
 }) {
   // Check revisions after reading shared entries. Matching the pre-read revision
   // proves it stayed stable through the writer's paginated read.
-  const [sharedIndex, sharedLinks, sharedRatings, sharedReviews] = useSharedCatalogData ? await Promise.all([
+  const [sharedIndex, sharedLinks, sharedRatings] = useSharedCatalogData ? await Promise.all([
     catalogReturnCacheTools.readSharedCatalogIndex(),
     !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogLinks(),
-    !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogSummary('ratings'),
-    !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogSummary('reviews')
+    !catalogRevisionsRequest && catalogReturnCacheTools.readSharedCatalogSummary('ratings')
   ]) : [];
   const sharedLinksMatchIndex = Boolean(sharedLinks && sharedLinks.revision === sharedIndex?.revision);
   if (sharedIndex) catalogRevisionsRequest ??= readCatalogRevisions(sharedLinksMatchIndex ? sharedIndex.revision : null);
@@ -11635,7 +11665,6 @@ async function readCatalogLoadData({
     sharedIndex: canReuseSharedIndex ? sharedIndex : null,
     sharedLinkRows: sharedLinksMatchIndex ? sharedLinks.rows : [],
     sharedRatings,
-    sharedReviews,
     canAdvanceSharedIndex,
     revisions
   };
@@ -11644,16 +11673,15 @@ async function readCatalogLoadData({
 async function readCatalogWindowData(page, { catalogRevisionsRequest = null, useSharedCatalogData = false, firstPageRequest = null } = {}) {
   const sharedData = useSharedCatalogData ? Promise.all([
     catalogReturnCacheTools.readSharedCatalogLinks(),
-    catalogReturnCacheTools.readSharedCatalogSummary('ratings'),
-    catalogReturnCacheTools.readSharedCatalogSummary('reviews')
+    catalogReturnCacheTools.readSharedCatalogSummary('ratings')
   ]) : [];
   const savedRevision = catalogMovieIndexRevision;
   const revisions = await catalogRevisionsRequest;
   const reuseWindow = catalogRevisionsRequest && savedRevision && catalogMovieWindow?.page === page &&
     (!revisions || revisions.movie_index === savedRevision);
   const windowSnapshot = reuseWindow ? null : await readCatalogPage(page, firstPageRequest);
-  const [sharedLinks, sharedRatings, sharedReviews] = await sharedData;
-  return { windowSnapshot, sharedLinks, sharedRatings, sharedReviews, revisions: windowSnapshot?.movie_index ? windowSnapshot : revisions };
+  const [sharedLinks, sharedRatings] = await sharedData;
+  return { windowSnapshot, sharedLinks, sharedRatings, revisions: windowSnapshot?.movie_index ? windowSnapshot : revisions };
 }
 
 async function reloadCatalogData({
@@ -11664,7 +11692,7 @@ async function reloadCatalogData({
   useSharedCatalogData = false,
   catalogLoadDataRequest = null,
   deferRatingStats = false,
-  deferReviewSummary = false,
+  deferReviewSummary = null,
   windowPage = catalogMovieWindow?.page ?? null
 } = {}) {
   const previousWindow = catalogMovieWindow;
@@ -11682,7 +11710,7 @@ async function reloadCatalogData({
   if (windowPage && allowRevisionReuse && catalogMovieIndexRevision) {
     catalogRevisionsRequest ??= readCatalogRevisions(catalogMovieIndexRevision);
   }
-  const { windowSnapshot, sharedLinks, sharedIndex, sharedLinkRows, sharedRatings, sharedReviews, canAdvanceSharedIndex, revisions } =
+  const { windowSnapshot, sharedLinks, sharedIndex, sharedLinkRows, sharedRatings, canAdvanceSharedIndex, revisions } =
     (await catalogLoadDataRequest) ?? (windowPage ? await readCatalogWindowData(windowPage, {
       catalogRevisionsRequest, useSharedCatalogData
     }) : await readCatalogLoadData({
@@ -11701,9 +11729,10 @@ async function reloadCatalogData({
     applyCatalogMovieIndex(sharedIndex.movies, sharedIndex.revision);
   }
   if (!windowSnapshot) catalogRatingRevisionHint = revisions?.ratings ?? catalogRatingRevisionHint;
+  if (!windowSnapshot) catalogReviewRevisionHint = revisions?.reviews ?? catalogReviewRevisionHint;
   const canReuse = (revision, saved) => allowRevisionReuse && Boolean(revision) && revision === saved;
   const reuseRatings = canReuse(revisions?.ratings, catalogRatingSummaryRevision);
-  const reuseReviews = canReuse(revisions?.reviews, catalogReviewSummaryRevision);
+  const reuseReviews = (deferReviewSummary ?? !reviewedOnlyFilter) || canReuse(revisions?.reviews, catalogReviewSummaryRevision);
   const [updatedMovieIds] = await Promise.all([
     windowPage ? null : revalidateCatalogMovieIndex(revisions, {
       allowRevisionReuse: allowRevisionReuse || Boolean(sharedIndex),
@@ -11711,7 +11740,7 @@ async function reloadCatalogData({
       preserveExistingCatalogOnError: shouldPreserveExistingCatalogOnMovieLoadError
     }),
     deferRatingStats || reuseRatings ? null : fetchMovieRatingStats(revisions?.ratings, sharedRatings),
-    deferReviewSummary || reuseReviews ? null : fetchCatalogReviewSummary(revisions?.reviews, sharedReviews)
+    reuseReviews ? null : requestCatalogReviewSummary()?.ready
   ]).finally(() => { catalogLinksDeferredDuringRestore = false; });
 
   if (refreshFilters) {
@@ -11724,15 +11753,14 @@ async function reloadCatalogData({
     updatedMovieIds,
     revisions,
     canSkipUnchangedCards: reuseRatings && reuseReviews,
-    sharedRatings,
-    sharedReviews
+    sharedRatings
   };
 }
 
 function ensureCatalogFullMovieIndex() {
   if (!catalogMovieWindow) return Promise.resolve(moviesLoadedSuccessfully);
   catalogFullIndexRequest ??= reloadCatalogData({
-    windowPage: null, useSharedCatalogData: true, deferRatingStats: true, deferReviewSummary: true
+    windowPage: null, useSharedCatalogData: true, deferRatingStats: true
   }).then(() => !catalogMovieWindow).catch(error => {
     console.warn('Ошибка загрузки полного каталога:', error);
     return false;
@@ -15173,7 +15201,8 @@ function getDynamicFilterOptionCounts() {
 }
 
 function refreshDynamicFilterOptions() {
-  if (catalogMovieWindow || isCatalogFilterDataPending() || (!catalogRatingStatsAvailable && isCatalogRatingRangeActive())) {
+  if (catalogMovieWindow || isCatalogFilterDataPending() || (!catalogRatingStatsAvailable && isCatalogRatingRangeActive()) ||
+      (reviewedOnlyFilter && !catalogReviewSummaryAvailable)) {
     return;
   }
   const filterOptionCounts = getDynamicFilterOptionCounts();
@@ -15411,6 +15440,7 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
 
   const needsFullRatings = catalogNeedsFullRatings();
   if (needsFullRatings) requestCatalogRatings();
+  prepareCatalogReviewFilter();
 
   if (isCatalogFilterDataPending()) {
     setCatalogBusyState(true);
@@ -15425,6 +15455,19 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
     container.innerHTML = `
       <div class="empty-state" role="status" data-catalog-ratings-unavailable>
         <p>Не удалось загрузить рейтинг. Обновите страницу или снимите фильтр по рейтингу.</p>
+      </div>
+    `;
+    return;
+  }
+
+  if (reviewedOnlyFilter && !catalogReviewSummaryAvailable) {
+    setCatalogBusyState(false);
+    hideMoviesResultCount();
+    clearCatalogPagination();
+    lastCatalogDomRenderSignature = '';
+    container.innerHTML = `
+      <div class="empty-state" role="status" data-catalog-reviews-unavailable>
+        <p>Не удалось загрузить список фильмов с рецензиями. Обновите страницу или снимите фильтр.</p>
       </div>
     `;
     return;
@@ -16186,22 +16229,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
   }
 
   const presetPatch = routePresetKey && getCatalogPresetTools().getQuickPresetFilterPatch(routePresetKey);
-  const deferReviewSummary = (
-    !hydrationState.didHydrateCatalogFromSnapshot &&
-    !initialCatalogState?.withReviews &&
-    !presetPatch?.reviewedOnly
-  );
-  initialCatalogReviewSummaryPending = deferReviewSummary;
-
-  const finishInitialCatalogLoad = catalogLoadState => {
-    signalCatalogShellReady();
-
-    if (deferReviewSummary) {
-      new Promise(resolve => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
-        .then(() => loadDeferredInitialCatalogReviewSummary(catalogLoadState.revisions?.reviews, catalogLoadState.sharedReviews))
-        .catch(error => console.error('Ошибка фонового обновления сводки рецензий:', error));
-    }
-  };
+  const deferReviewSummary = !initialCatalogState?.withReviews && !presetPatch?.reviewedOnly;
 
   const canKeepEarlyDom = Boolean(
     earlyDom && !shouldSkipSnapshotForProfileActivity &&
@@ -16210,7 +16238,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
   );
   if (canKeepEarlyDom) bindRestoredCatalogDomState();
 
-  const catalogLoadState = await reloadCatalogData({
+  await reloadCatalogData({
     showSkeleton: !(hydrationState.didHydrateCatalogFromSnapshot || canKeepEarlyDom),
     refreshFilters: false,
     catalogRevisionsRequest,
@@ -16232,7 +16260,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
 
     if (didApplyRoutePreset) {
       updateFiltersButtonLabel();
-      finishInitialCatalogLoad(catalogLoadState);
+      signalCatalogShellReady();
       return;
     }
   }
@@ -16248,7 +16276,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
     scheduleCatalogPageMovieLinks();
     void loadDeferredCatalogUserState();
     updateFiltersButtonLabel();
-    finishInitialCatalogLoad(catalogLoadState);
+    signalCatalogShellReady();
     return;
   }
 
@@ -16268,7 +16296,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
     });
   }
 
-  finishInitialCatalogLoad(catalogLoadState);
+  signalCatalogShellReady();
 }
 
 

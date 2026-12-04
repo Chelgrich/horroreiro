@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Request reviewed movie IDs when the catalog filter needs them
+
+- The catalog reads all public reviewed movie IDs only for the active review filter, including a direct filter URL. The filter waits for the complete set and reuses a saved or cross-tab set when the review revision matches. If the read fails, the filter keeps confirmed results or shows an error when no complete result is available.
+
 ## 2026-12-04 — Load ratings for the current catalog cards
 
 - List pages request public aggregates only for the current 40 cards. The rating range and the monthly rating sort still wait for the full summary. Ratings stay unknown until a valid response confirms them, including movies without votes. Verified page summaries can be reused across tabs when both the rating revision and movie IDs match.

@@ -199,6 +199,7 @@ const initialLoadSandbox = vm.createContext({
     revisionTimeout = undefined;
   },
   catalogRatingSummaryRevision: null, catalogRatingRevisionHint: null, catalogReviewSummaryRevision: null,
+  catalogReviewRevisionHint: null, reviewedOnlyFilter: false,
   catalogLinksDeferredDuringRestore: true,
   requestAnimationFrame: callback => callback(), window: { setTimeout: callback => callback() },
   ym(counterId, method, params) {
@@ -274,11 +275,11 @@ const initialLoadSandbox = vm.createContext({
     initialLoadSandbox.catalogMovieIndexRevision = indexRevision;
     initialLoadSandbox.catalogMovieWindow = null;
   },
-  fetchCatalogReviewSummary: async (revision = null) => {
+  requestCatalogReviewSummary: () => ({ ready: (async () => {
     reviewReads += 1;
     if (holdSummaries) await new Promise(resolve => { completeReviews = resolve; });
-    initialLoadSandbox.catalogReviewSummaryRevision = revision;
-  },
+    initialLoadSandbox.catalogReviewSummaryRevision = initialLoadSandbox.catalogReviewRevisionHint;
+  })() }),
   fetchMovieRatingStats: async (revision = null) => {
     statsReads += 1;
     if (holdSummaries) await new Promise(resolve => { completeStats = resolve; });
@@ -301,9 +302,10 @@ initialLoadSandbox.scheduleCatalogPageMovieLinks();
 assert.equal(linkReads, 1, 'The current catalog can load its links after revalidation');
 assert.deepEqual(movieReads, ['first']);
 assert.equal(statsReads, 0, 'Aggregate network traffic must start after the first independent render');
-assert.equal(reviewReads, 0, 'The review read must also start after the first independent render');
+assert.equal(reviewReads, 0, 'An ordinary catalog must not read the review summary');
 holdSummaries = true;
 let blockingFinished = false;
+initialLoadSandbox.reviewedOnlyFilter = true;
 const blockingLoad = initialLoadSandbox.reloadCatalogData().then(() => { blockingFinished = true; });
 await new Promise(resolve => setImmediate(resolve));
 assert.equal(blockingFinished, false, 'Rating-dependent and existing blocking callers must still wait');
@@ -452,13 +454,11 @@ assert.equal(initialLoadSandbox.allMovies, sharedMovies);
 assert.equal(initialLoadSandbox.catalogMovieLinksById.get('public-movie').row, cachedLinks.rows[0]);
 assert.equal(sharedLoad.revisions.ratings, 'rating-4');
 assert.equal(sharedLoad.sharedRatings, cachedRatings);
-assert.equal(sharedLoad.sharedReviews, cachedReviews);
-assert.deepEqual(revisionEvents.slice(-3, -1), ['ratings', 'reviews'], 'Read shared summaries before requesting the live revision');
+assert.deepEqual(revisionEvents.slice(-2, -1), ['ratings'], 'An unfiltered load does not read shared review IDs');
 const withEarlierRevision = await initialLoadSandbox.reloadCatalogData({
   ...sharedLoadOptions, catalogRevisionsRequest: Promise.resolve(revisionResponse.data)
 });
 assert.equal(withEarlierRevision.sharedRatings, false);
-assert.equal(withEarlierRevision.sharedReviews, false);
 
 sharedMovies.push({ id: 'edited', title: 'Cached edited movie' });
 changedRows = [{ ...editedLinks, imdb_url: 'https://imdb.com/title/tt456/', title: 'Edited movie' }];
@@ -488,7 +488,7 @@ const linkCacheSandbox = vm.createContext({
     ['linked', { row: { id: 'linked', imdb_url: '/original' } }],
     ['empty', { row: { id: 'empty' } }], ['failed', { failed: true }], ['pending', {}]
   ]),
-  currentUser: null, allMovieWatchlist: [], catalogReviewedMovieIds: new Set(),
+  currentUser: null, allMovieWatchlist: [], catalogReviewedMovieIds: new Set(), catalogReviewSummaryAvailable: false,
   hasPendingInitialCatalogSnapshotData: () => false, getDataMutationStamp: () => '',
   catalogUserCollections: { ratings: { complete: false }, watchlist: { complete: false } },
   shouldPreferRussianPosters: () => false, canUseCatalogSnapshotForPosterPreference: () => true,
@@ -510,32 +510,49 @@ assert.equal(linkCacheSandbox.catalogMovieLinksById.get('empty').row.id, 'empty'
 const reviewUpdates = [];
 const reviewSandbox = vm.createContext({
   getMissingCatalogUserFilterCollections: () => [],
-  initialCatalogReviewSummaryPending: true, moviesLoadedSuccessfully: true, reviewedOnlyFilter: false,
-  fetchCatalogReviewSummary: () => new Promise(resolve => { completeReviews = resolve; }),
-  isCatalogPage: () => true, areInitialCatalogRatingStatsPending: () => false,
+  catalogReviewSummaryRequest: null, catalogReviewSummaryAvailable: false,
+  catalogReviewRevisionHint: 'current', catalogReviewSummaryRevision: null, reviewedOnlyFilter: false,
+  getAuthSessionController: () => ({ captureSession: () => ({ isCurrent: () => true }) }),
+  fetchCatalogReviewSummary: (revision, isCurrent) => new Promise(resolve => {
+    completeReviews = () => {
+      if (isCurrent()) {
+        reviewSandbox.catalogReviewSummaryRevision = revision;
+        reviewSandbox.catalogReviewSummaryAvailable = true;
+      }
+      resolve();
+    };
+  }),
+  areInitialCatalogRatingStatsPending: () => false,
   refreshDynamicFilterOptions: () => reviewUpdates.push('filters'),
   preserveWindowScrollPosition: render => render(),
   renderMovies: () => reviewUpdates.push('render'),
   refreshCatalogDomSnapshotDataSignature: () => reviewUpdates.push('signature'),
   persistCatalogSessionSnapshot: () => reviewUpdates.push('snapshot')
 });
-for (const name of ['isCatalogFilterDataPending', 'loadDeferredInitialCatalogReviewSummary']) {
+for (const name of ['isCatalogFilterDataPending', 'isCatalogReviewSummaryPending', 'requestCatalogReviewSummary', 'prepareCatalogReviewFilter']) {
   vm.runInContext(functionSource(name), reviewSandbox);
 }
-const backgroundReviews = reviewSandbox.loadDeferredInitialCatalogReviewSummary();
+reviewSandbox.prepareCatalogReviewFilter();
+assert.equal(reviewSandbox.catalogReviewSummaryRequest, null);
 assert.equal(reviewSandbox.isCatalogFilterDataPending(), false);
 reviewSandbox.reviewedOnlyFilter = true;
+reviewSandbox.prepareCatalogReviewFilter();
+const activeReviewRead = reviewSandbox.catalogReviewSummaryRequest;
+reviewSandbox.prepareCatalogReviewFilter();
+assert.equal(reviewSandbox.catalogReviewSummaryRequest, activeReviewRead, 'The active filter shares one complete read');
 assert.equal(reviewSandbox.isCatalogFilterDataPending(), true);
 completeReviews();
-await backgroundReviews;
+await activeReviewRead.ready;
 assert.equal(reviewSandbox.isCatalogFilterDataPending(), false);
 assert.deepEqual(reviewUpdates, ['filters', 'render', 'snapshot']);
 reviewUpdates.length = 0;
-reviewSandbox.initialCatalogReviewSummaryPending = true;
-const unfilteredReviews = reviewSandbox.loadDeferredInitialCatalogReviewSummary();
+assert.equal(reviewSandbox.requestCatalogReviewSummary(), null, 'A verified complete set is reused');
+reviewSandbox.catalogReviewRevisionHint = 'new';
+reviewSandbox.prepareCatalogReviewFilter();
+const unfilteredReviews = reviewSandbox.catalogReviewSummaryRequest;
 reviewSandbox.reviewedOnlyFilter = false;
 completeReviews();
-await unfilteredReviews;
+await unfilteredReviews.ready;
 assert.deepEqual(reviewUpdates, ['signature', 'snapshot'], 'An unchecked review filter must keep its rendered cards');
 
 let ratingsPending = true;

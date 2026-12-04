@@ -84,6 +84,7 @@ let pausePage = null;
 const fixtures = {};
 let authGeneration = 0;
 let mutationStamp = '';
+let sharedReviewSummary = null;
 const makeRows = count => Array.from({ length: count }, (_, i) => ({
   id: String(i).padStart(5, '0'), movie_id: `movie-${i}`, user_id: 'user-a',
   title: 'Same title', rating: i < 1000 ? 1 : 10, created_at: '2026-01-01', updated_at: '2026-01-01'
@@ -158,6 +159,7 @@ const sandbox = vm.createContext({
   getMovieSelectByPurpose: () => 'id,title',
   catalogReturnCacheTools: {
     writeSharedCatalogIndex: async (revision, movies) => sharedIndexWrites.push({ revision, movies }),
+    readSharedCatalogSummary: async () => sharedReviewSummary,
     writeSharedCatalogSummary: async () => {}
   },
   readCatalogRevisions: async () => ({ movie_index: liveIndexRevision }),
@@ -232,16 +234,18 @@ assert.equal(requests.slice(ratingRequestStart).filter(({ offset }) => offset ==
 assert.equal(sandbox.catalogRatingSummaryRevision, 'changed');
 const savedRatings = { revision: 'changed', rows: [{ movie_id: 'cached', average_rating: 8, votes_count: 1, rating_sum: 8 }] };
 const savedReviews = { revision: 'review-1', rows: [] };
+sharedReviewSummary = savedReviews;
+const loadReviewSummary = (revision = null) => sandbox.fetchCatalogReviewSummary(revision, sandbox.getAuthSessionController().captureSession().isCurrent);
 const requestCountBeforeCacheHit = requests.length;
 await sandbox.fetchMovieRatingStats('changed', savedRatings);
-await sandbox.fetchCatalogReviewSummary('review-1', savedReviews);
+await loadReviewSummary('review-1');
 assert.equal(requests.length, requestCountBeforeCacheHit, 'A second tab must skip both matching summary reads');
 assert.equal(sandbox.stats, savedRatings.rows);
 assert.equal(sandbox.catalogReviewedMovieIds.size, 0, 'An empty public review summary is a valid cache hit');
 fixtures.movie_rating_stats = [{ movie_id: 'cached', average_rating: 9, votes_count: 2, rating_sum: 18 }, ...fixtures.movie_rating_stats];
 fixtures.movie_reviews = [{ id: 'new-review', movie_id: 'cached' }];
 await sandbox.fetchMovieRatingStats('new-rating', savedRatings);
-await sandbox.fetchCatalogReviewSummary('new-review', savedReviews);
+await loadReviewSummary('new-review');
 assert.equal(sandbox.stats.find(row => row.movie_id === 'cached').average_rating, 9);
 assert.equal(sandbox.catalogReviewedMovieIds.has('cached'), true);
 await sandbox.fetchMovieRatingStatsForMovie('movie-8');
@@ -258,7 +262,7 @@ fixtures.movie_watchlist = makeRows(2501).map((row, i) => ({ ...row, movie_id: `
 fixtures.movie_reviews = makeRows(2501);
 await sandbox.fetchMovieWatchlist();
 assert.equal(sandbox.allMovieWatchlist.length, 2501);
-await sandbox.fetchCatalogReviewSummary();
+await loadReviewSummary();
 assert.equal(sandbox.catalogReviewedMovieIds.size, 2501);
 for (const activity of ['ratings', 'watchlist', 'reviews']) {
   assert.equal((await sandbox.fetchCatalogProfileActivityMovieIds('user-a', activity)).length, 2501, activity);
@@ -275,7 +279,8 @@ for (const [table, load, stateKey] of [
 ]) {
   const before = sandbox[stateKey];
   failPage = { table, offset: 1000 };
-  await sandbox[load]();
+  if (table === 'movie_reviews') await loadReviewSummary();
+  else await sandbox[load]();
   assert.equal(sandbox[stateKey], before, `${table}: failed second page must retain complete state`);
 }
 failPage = null;

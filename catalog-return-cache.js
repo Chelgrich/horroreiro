@@ -156,6 +156,7 @@ export function getCatalogSessionSnapshotSignature(snapshot) {
     ),
     ratingStatsAvailable: snapshot.ratingStatsAvailable === true,
     movieWatchlist: [...(snapshot.movieWatchlist || [])].sort(sortByMovieAndUser),
+    reviewSummaryAvailable: snapshot.reviewSummaryAvailable === true,
     reviewedMovieIds: [...(snapshot.reviewedMovieIds || [])].sort()
   });
 }

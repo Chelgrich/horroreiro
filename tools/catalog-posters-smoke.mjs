@@ -133,6 +133,8 @@ function fixture() {
     isCatalogFilterDataPending: () => false,
     catalogNeedsFullRatings: () => false,
     requestCatalogRatings() {},
+    prepareCatalogReviewFilter() {},
+    reviewedOnlyFilter: false,
     getMissingCatalogUserFilterCollections: () => [],
     catalogLinksDeferredDuringRestore: false,
     loadDeferredCatalogUserState() {},
