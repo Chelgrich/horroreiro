@@ -3,7 +3,7 @@
 ## 2026-12-04 — Load auth forms on demand
 
 - Ordinary pages restore the Supabase session without fetching the forms controller. Opening the form loads it once, including sign-in prompts from protected actions. Confirmation and recovery links load the controller during startup and use the URL captured before SDK initialization.
-- Session restoration still checks the pending recovery marker before accepting a viewer. The session controller handles sign-out independently of the forms.
+- Session restoration still checks the pending recovery marker before accepting a viewer. The session controller handles sign-out independently of the forms. Page initializers retain the shared confirmation tracking entry point.
 
 ## 2026-12-04 — Revalidate catalog pages in a single public request
 

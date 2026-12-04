@@ -7889,6 +7889,10 @@ async function logoutCurrentUser() {
   }
 }
 
+function trackEmailConfirmedLoginIfNeeded() {
+  authUiController?.trackEmailConfirmedLoginIfNeeded();
+}
+
 let authSessionControllerPromise = null;
 let authSessionController = null;
 
@@ -7915,7 +7919,7 @@ function loadAuthSessionController() {
           isRecoveryEntryPage: () => Boolean(authUiController?.isRecoveryEntryPage()),
           clearLocalRecoverySession,
           onPasswordRecovery: () => authUiController.enterRecovery(),
-          trackEmailConfirmedLoginIfNeeded: () => authUiController?.trackEmailConfirmedLoginIfNeeded()
+          trackEmailConfirmedLoginIfNeeded
         });
         return authSessionController;
       })
