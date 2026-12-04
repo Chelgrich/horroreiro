@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-04 — Page notification cards in groups of 24
+
+- The first read returns card data for 24 notifications and a compact index of the existing 80-event window. Counts and filters use the whole index, including categories absent from the first page. Scroll loads only missing cards in the active filter. Existing cards stay mounted when the next page arrives.
+- Unread and clear actions still cover the same notification history. The visible-tab poll checks the index and hydrates new cards only when they fall in the displayed window. Install `tools/notifications-start.sql` before the client release.
+
 ## 2026-12-04 — Start notifications on viewer restoration
 
 - The notifications page starts deliveries and preferences when session restore confirms the viewer, in parallel with the profile. Preferences update their own controls without replacing feed cards. The controls stay disabled until saved values arrive and offer a retry if the preference read fails.

@@ -451,7 +451,7 @@ globalThis.window = { matchMedia: () => ({ matches: false }) };
 try {
   const notificationReads = [];
   const readResults = new Map();
-  for (const table of ['notification_deliveries', 'notification_preferences']) {
+  for (const table of ['get_notifications_start', 'notification_preferences']) {
     let resolve;
     const data = new Promise(ready => { resolve = ready; });
     readResults.set(table, { data, resolve });
@@ -467,13 +467,18 @@ try {
   let viewer = null;
   const notifications = createNotificationsPageController({
     notificationsPage: page,
-    supabaseClient: { from(table) {
-      notificationReads.push(table);
-      const { data } = readResults.get(table);
-      const query = { select: () => query, eq: () => query, order: () => query,
-        limit: () => data, maybeSingle: () => data };
-      return query;
-    } },
+    supabaseClient: {
+      rpc(name, _args, options) {
+        assert.equal(options.get, true);
+        notificationReads.push(name);
+        return readResults.get(name).data;
+      },
+      from(table) {
+        notificationReads.push(table);
+        const query = { select: () => query, eq: () => query, maybeSingle: () => readResults.get(table).data };
+        return query;
+      }
+    },
     getCurrentUser: () => viewer, shouldUseAuthenticatedUi: () => Boolean(viewer),
     hasWarmStartedPageDom: () => false, bindSharedAuthStateListener() {},
     async restoreSession({ onViewerRestored }) {
@@ -482,13 +487,24 @@ try {
       await readyProfile.promise;
     },
     escapeHtml: String, buildFollowingPageUrl: () => '/following',
+    fetchPublicProfilesByIds: async () => [], fetchMoviesByIdsWithSelect: async () => [],
+    formatShortDateTime: () => '', getUserPageAvatarLetter: () => '?',
+    getPublicProfileDisplayName: () => 'Viewer', getPublicProfileAvatarUrl: () => '',
+    isNotificationsUnavailableError(error) { throw error; },
     bindUserPageRailControls() {}, refreshNotificationsUnreadCount() {}
   });
   const initialization = notifications.initNotificationsPage();
-  assert.deepEqual(notificationReads, ['notification_preferences', 'notification_deliveries']);
-  readResults.get('notification_deliveries').resolve({ data: [], error: null });
+  assert.deepEqual(notificationReads, ['notification_preferences', 'get_notifications_start']);
+  const index = Array.from({ length: 80 }, (_, i) => ({
+    event_id: String(i).padStart(2, '0'),
+    created_at: new Date(880000 - i * 1000).toISOString(),
+    notification_events: { type: i < 24 ? 'review_liked' : 'comment_reply' }
+  }));
+  readResults.get('get_notifications_start').resolve({ data: { index, rows: index.slice(0, 24) }, error: null });
   await new Promise(resolve => setImmediate(resolve));
   assert.match(page.innerHTML, /notifications-page-list/, 'Feed renders while profile and preferences are pending');
+  assert.equal((page.innerHTML.match(/data-notification-event-id=/g) || []).length, 24);
+  assert.match(page.innerHTML, /data-notification-filter="replies"[^>]*>\s*Ответы\s*<span>56<\/span>/);
   assert.match(page.innerHTML, /aria-busy="true"/, 'Preferences stay pending until confirmed');
   const feedHtml = page.innerHTML;
   readResults.get('notification_preferences').resolve({ data: {}, error: null });

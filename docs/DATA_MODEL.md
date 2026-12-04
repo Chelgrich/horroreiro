@@ -237,6 +237,7 @@ Notification types include:
 Rules:
 
 - Account menu/header unread badge reads notification deliveries.
+- `get_notifications_start()` is a read-only security-invoker RPC for authenticated viewers. It returns 24 complete events and a compact index of the most recent 80 deliveries, scoped to `auth.uid()` and existing RLS. The client uses the index for counters, filters and stable paging, and fetches additional event rows by ID. Install `tools/notifications-start.sql` before the client release.
 - Followed activity is configurable per followed profile.
 - Notifications should avoid nested link conflicts; marking read is interaction/dwell based rather than blind click on card.
 

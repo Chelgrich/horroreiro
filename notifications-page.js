@@ -1,5 +1,7 @@
-const NOTIFICATIONS_PAGE_LIMIT = 80;
+const NOTIFICATIONS_HISTORY_LIMIT = 80;
+const NOTIFICATIONS_PAGE_SIZE = 24;
 const NOTIFICATION_DELIVERY_SELECT = 'event_id, read_at, created_at';
+const NOTIFICATION_INDEX_SELECT = 'notification_events (type, created_at)';
 const NOTIFICATION_EVENT_SELECT = 'notification_events (id, type, actor_id, movie_id, entity_type, entity_id, payload, created_at)';
 const NOTIFICATION_READ_DWELL_MS = 1300;
 const NOTIFICATION_READ_VISIBILITY_RATIO = 0.7;
@@ -77,6 +79,10 @@ export function createNotificationsPageController(context = {}) {
   } = context;
 
   let notificationsPageItems = [];
+  let notificationsPageIndex = [];
+  let visibleLimit = NOTIFICATIONS_PAGE_SIZE;
+  let nextPageObserver = null;
+  let didFailNextPage = false;
   let areMovieCommentsAvailable = true;
   let notificationsPageFilter = 'all';
   let isNotificationsPageMarkingAllRead = false;
@@ -104,6 +110,10 @@ export function createNotificationsPageController(context = {}) {
     pageRequest = null;
     hasLoadedFeed = false;
     notificationsPageItems = [];
+    notificationsPageIndex = [];
+    visibleLimit = NOTIFICATIONS_PAGE_SIZE;
+    didFailNextPage = false;
+    nextPageObserver?.disconnect();
     notificationsPagePreferences = null;
     preferencesRequest = null;
     didFailPreferences = false;
@@ -236,12 +246,13 @@ export function createNotificationsPageController(context = {}) {
       ? row.notification_events[0]
       : row?.notification_events;
 
-    if (!event?.id) {
+    const id = event?.id || row?.event_id;
+    if (!event || !id) {
       return null;
     }
 
     return {
-      id: String(event.id),
+      id: String(id),
       type: String(event.type || '').trim(),
       actorId: String(event.actor_id || '').trim(),
       movieId: String(event.movie_id || '').trim(),
@@ -257,15 +268,25 @@ export function createNotificationsPageController(context = {}) {
   async function fetchNotificationsPageRows(actor, { eventIds, metadataOnly = false } = {}) {
     let query = supabaseClient
       .from('notification_deliveries')
-      .select(metadataOnly ? NOTIFICATION_DELIVERY_SELECT : `${NOTIFICATION_DELIVERY_SELECT}, ${NOTIFICATION_EVENT_SELECT}`)
+      .select(`${NOTIFICATION_DELIVERY_SELECT}, ${metadataOnly ? NOTIFICATION_INDEX_SELECT : NOTIFICATION_EVENT_SELECT}`)
       .eq('recipient_id', actor.id)
       .order('created_at', { ascending: false })
-      .limit(NOTIFICATIONS_PAGE_LIMIT);
+      .order('event_id', { ascending: true })
+      .limit(NOTIFICATIONS_HISTORY_LIMIT);
     if (eventIds) query = query.in('event_id', eventIds);
     const { data, error } = await query;
     if (error) throw error;
 
-    return metadataOnly ? data || [] : (data || []).map(normalizeNotificationRow).filter(Boolean);
+    return (data || []).map(normalizeNotificationRow).filter(Boolean);
+  }
+
+  async function fetchNotificationsStart() {
+    const { data, error } = await supabaseClient.rpc('get_notifications_start', {}, { get: true });
+    if (error) throw error;
+    return {
+      index: sortNotificationItems(data.index.map(normalizeNotificationRow).filter(Boolean)),
+      rows: data.rows.map(normalizeNotificationRow).filter(Boolean)
+    };
   }
 
   async function fetchCurrentNotificationPreferences(actor) {
@@ -366,7 +387,8 @@ export function createNotificationsPageController(context = {}) {
   }
 
   function sortNotificationItems(items) {
-    return items.sort((first, second) => getNotificationEventTimestampMs(second) - getNotificationEventTimestampMs(first));
+    return items.sort((first, second) => getNotificationEventTimestampMs(second) - getNotificationEventTimestampMs(first) ||
+      first.id.localeCompare(second.id));
   }
 
   function getNotificationActorLinkHtml(actor) {
@@ -817,29 +839,59 @@ export function createNotificationsPageController(context = {}) {
     `;
   }
 
-  function getVisibleNotificationItems(items) {
+  function getFilteredNotificationIndex(index = notificationsPageIndex) {
     return notificationsPageFilter === 'all'
-      ? items
-      : items.filter(item => getNotificationCategory(item.type) === notificationsPageFilter);
+      ? index
+      : index.filter(item => getNotificationCategory(item.type) === notificationsPageFilter);
   }
 
-  function renderEmptyFeed(items) {
-    const text = items.length ? 'В этом разделе пока нет уведомлений.' : 'Уведомлений пока нет.';
+  function getVisibleNotificationItems() {
+    const byId = new Map(notificationsPageItems.map(item => [item.id, item]));
+    return getFilteredNotificationIndex().slice(0, visibleLimit).map(entry => byId.get(entry.id)).filter(Boolean);
+  }
+
+  function renderEmptyFeed() {
+    if (getFilteredNotificationIndex().length) {
+      const text = didFailNextPage ? 'Не удалось загрузить уведомления.' : 'Загружаем уведомления…';
+      return `<div class="notifications-page-empty-state" role="status">${text}</div>`;
+    }
+    const text = notificationsPageIndex.length ? 'В этом разделе пока нет уведомлений.' : 'Уведомлений пока нет.';
     return `<div class="notifications-page-empty-state">${text}</div>`;
   }
 
-  function renderNotificationsPageList(items) {
-    const visible = getVisibleNotificationItems(items);
+  function renderNotificationsPageList() {
+    const visible = getVisibleNotificationItems();
     return `
       <div class="notifications-page-list">
-        ${visible.length ? visible.map(renderNotificationsPageItem).join('') : renderEmptyFeed(items)}
+        ${visible.length ? visible.map(renderNotificationsPageItem).join('') : renderEmptyFeed()}
       </div>
+      <button class="secondary-button notifications-page-next" type="button" data-notification-next-page hidden>
+        Загрузить ещё
+      </button>
     `;
+  }
+
+  function syncNextNotificationPage() {
+    nextPageObserver?.disconnect();
+    const button = notificationsPage.querySelector('[data-notification-next-page]');
+    if (!button) return;
+    const hasMore = getVisibleNotificationItems().length < getFilteredNotificationIndex().length;
+    const isLoading = pageRequest && !pageRequest.background;
+    button.hidden = !hasMore;
+    button.disabled = Boolean(isLoading || isNotificationsPageMarkingAllRead || isNotificationsPageClearingAll);
+    button.textContent = didFailNextPage ? 'Повторить загрузку' : isLoading ? 'Загружаем…' : 'Загрузить ещё';
+    if (!hasMore || button.disabled || didFailNextPage || typeof IntersectionObserver === 'undefined') return;
+    nextPageObserver ??= new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting && entry.target.isConnected && !entry.target.disabled)) {
+        loadNextNotificationPage();
+      }
+    }, { rootMargin: '120px' });
+    nextPageObserver.observe(button);
   }
 
   function syncFeedDom(previousItems) {
     const list = notificationsPage.querySelector('.notifications-page-list');
-    const visibleItems = getVisibleNotificationItems(notificationsPageItems);
+    const visibleItems = getVisibleNotificationItems();
     const visibleIds = new Set(visibleItems.map(item => item.id));
     const previousNodes = Array.from(list.children).filter(node => node.dataset.notificationEventId);
     const anchor = window.scrollY > 0 && previousNodes.find(node => {
@@ -859,7 +911,7 @@ export function createNotificationsPageController(context = {}) {
     }
 
     if (!visibleItems.length) {
-      const html = renderEmptyFeed(notificationsPageItems);
+      const html = renderEmptyFeed();
       if (list.innerHTML !== html) list.innerHTML = html;
     } else {
       list.querySelector('.notifications-page-empty-state')?.remove();
@@ -887,11 +939,16 @@ export function createNotificationsPageController(context = {}) {
       const delta = anchor.getBoundingClientRect().top - anchorTop;
       if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
     }
-    const counts = getNotificationsPageFilterCounts(notificationsPageItems);
+    const counts = getNotificationsPageFilterCounts(notificationsPageIndex);
     for (const button of notificationsPage.querySelectorAll('[data-notification-filter]')) {
-      button.querySelector('span').textContent = String(counts.get(button.dataset.notificationFilter) || 0);
+      const key = button.dataset.notificationFilter;
+      const isActive = key === notificationsPageFilter;
+      button.querySelector('span').textContent = String(counts.get(key) || 0);
+      button.classList.toggle('is-active', isActive);
+      button.setAttribute('aria-pressed', String(isActive));
     }
     syncNotificationsPageReadAllButtonState();
+    syncNextNotificationPage();
   }
 
   function renderNotificationsPageLoading() {
@@ -950,8 +1007,6 @@ export function createNotificationsPageController(context = {}) {
 
     clearNotificationReadDwellTimers();
 
-    const items = notificationsPageItems;
-
     document.title = 'Уведомления — Хоррорейро';
     notificationsPage.innerHTML = `
       ${renderNotificationsPagePreferences(notificationsPagePreferences)}
@@ -959,12 +1014,13 @@ export function createNotificationsPageController(context = {}) {
         <div class="notifications-page-section-header">
           <h2>Лента уведомлений</h2>
         </div>
-        ${renderNotificationsPageFilters(items)}
-        ${renderNotificationsPageList(items)}
+        ${renderNotificationsPageFilters(notificationsPageIndex)}
+        ${renderNotificationsPageList()}
       </section>
     `;
     bindUserPageRailControls(notificationsPage);
     bindNotificationsPageReadTracking();
+    syncNextNotificationPage();
   }
 
   function syncNotificationPreferenceControls() {
@@ -1026,14 +1082,14 @@ export function createNotificationsPageController(context = {}) {
       readAllButton.disabled =
         isNotificationsPageMarkingAllRead ||
         isNotificationsPageClearingAll ||
-        !notificationsPageItems.some(item => !item.readAt);
+        !notificationsPageIndex.some(item => !item.readAt);
     }
 
     if (clearAllButton) {
       clearAllButton.disabled =
         isNotificationsPageClearingAll ||
         isNotificationsPageMarkingAllRead ||
-        notificationsPageItems.length === 0;
+        notificationsPageIndex.length === 0;
     }
   }
 
@@ -1225,6 +1281,8 @@ export function createNotificationsPageController(context = {}) {
       const currentItem = getNotificationItemByEventId(normalizedEventId);
       if (!currentItem || currentItem.readAt) return;
       currentItem.readAt = readAt;
+      const indexItem = notificationsPageIndex.find(entry => entry.id === normalizedEventId);
+      if (indexItem) indexItem.readAt = readAt;
       if (data?.length) decrementNotificationsUnreadCount(1);
       if (rerender) renderNotificationsPage();
       else {
@@ -1248,7 +1306,7 @@ export function createNotificationsPageController(context = {}) {
       return;
     }
 
-    const unreadItems = notificationsPageItems.filter(item => !item.readAt);
+    const unreadItems = notificationsPageIndex.filter(item => !item.readAt);
 
     if (!unreadItems.length) {
       return;
@@ -1275,10 +1333,10 @@ export function createNotificationsPageController(context = {}) {
       }
 
       feedVersion += 1;
-      notificationsPageItems = notificationsPageItems.map(item => ({
+      updateNotificationWindow(notificationsPageIndex.map(item => ({
         ...item,
         readAt: item.readAt || readAt
-      }));
+      })));
       setNotificationsUnreadCount(0, { userId: actor.id, fetchedAt: Date.now() });
     } catch (error) {
       if (viewer !== actor) return;
@@ -1299,7 +1357,7 @@ export function createNotificationsPageController(context = {}) {
       !getCurrentUser()?.id ||
       isNotificationsPageClearingAll ||
       isNotificationsPageMarkingAllRead ||
-      !notificationsPageItems.length
+      !notificationsPageIndex.length
     ) {
       return;
     }
@@ -1326,7 +1384,8 @@ export function createNotificationsPageController(context = {}) {
 
         clearNotificationReadDwellTimers();
         feedVersion += 1;
-        notificationsPageItems = [];
+        updateNotificationWindow([]);
+        visibleLimit = NOTIFICATIONS_PAGE_SIZE;
         setNotificationsUnreadCount(0, { userId: actor.id, fetchedAt: Date.now() });
       } catch (error) {
         if (viewer !== actor) return;
@@ -1355,12 +1414,20 @@ export function createNotificationsPageController(context = {}) {
       return true;
     }
 
+    if (event.target?.closest?.('[data-notification-next-page]')) {
+      loadNextNotificationPage();
+      return true;
+    }
+
     const filterButton = event.target?.closest?.('[data-notification-filter]');
 
     if (filterButton) {
       event.preventDefault();
       notificationsPageFilter = String(filterButton.dataset.notificationFilter || 'all');
-      renderNotificationsPage();
+      visibleLimit = NOTIFICATIONS_PAGE_SIZE;
+      didFailNextPage = false;
+      syncFeedDom(notificationsPageItems);
+      void loadVisibleNotificationWindow();
       return true;
     }
 
@@ -1486,6 +1553,55 @@ export function createNotificationsPageController(context = {}) {
     return true;
   }
 
+  function getMissingVisibleIds(index = notificationsPageIndex, rows = notificationsPageItems) {
+    const available = new Set(rows.map(item => item.id));
+    return getFilteredNotificationIndex(index).slice(0, visibleLimit)
+      .filter(entry => !available.has(entry.id)).map(entry => entry.id);
+  }
+
+  function updateNotificationWindow(index, rows = notificationsPageItems) {
+    const byId = new Map(rows.map(item => [item.id, item]));
+    notificationsPageIndex = index;
+    notificationsPageItems = index.flatMap(entry => {
+      const item = byId.get(entry.id);
+      if (!item) return [];
+      entry.readAt ||= item.readAt;
+      return [entry.readAt === item.readAt ? item : { ...item, readAt: entry.readAt }];
+    });
+  }
+
+  function loadNextNotificationPage() {
+    if (!viewer || pageRequest && !pageRequest.background ||
+        isNotificationsPageMarkingAllRead || isNotificationsPageClearingAll) return;
+    if (!getMissingVisibleIds().length) visibleLimit += NOTIFICATIONS_PAGE_SIZE;
+    void loadVisibleNotificationWindow();
+  }
+
+  async function loadVisibleNotificationWindow() {
+    const actor = viewer;
+    while (pageRequest && !pageRequest.background) {
+      await pageRequest.ready;
+      if (viewer !== actor) return;
+    }
+    const ids = getMissingVisibleIds();
+    if (!ids.length) return;
+    didFailNextPage = false;
+    return runFeedRequest(async (actor, isCurrent) => {
+      const rows = await fetchNotificationsPageRows(actor, { eventIds: ids });
+      if (!isCurrent()) return;
+      const items = await hydrateNotificationItems(rows);
+      if (!isCurrent()) return;
+      const previous = notificationsPageItems;
+      const missing = new Set(ids);
+      for (const item of items) missing.delete(item.id);
+      updateNotificationWindow(notificationsPageIndex.filter(entry => !missing.has(entry.id)), [...previous, ...items]);
+      syncFeedDom(previous);
+    }, { onError: () => {
+      didFailNextPage = true;
+      syncFeedDom(notificationsPageItems);
+    } });
+  }
+
   async function loadNotificationsPage({ waitForProfile } = {}) {
     if (!notificationsPage) {
       return;
@@ -1499,35 +1615,45 @@ export function createNotificationsPageController(context = {}) {
 
     loadNotificationPreferences();
     return runFeedRequest(async (actor, isCurrent) => {
-      const rows = await fetchNotificationsPageRows(actor);
+      const { index, rows } = await fetchNotificationsStart();
       if (!isCurrent()) return;
-      const items = await hydrateNotificationItems(rows, waitForProfile);
+      const needed = getMissingVisibleIds(index, rows);
+      const visibleIds = new Set(getFilteredNotificationIndex(index).slice(0, visibleLimit).map(entry => entry.id));
+      const extraRows = needed.length ? await fetchNotificationsPageRows(actor, { eventIds: needed }) : [];
       if (!isCurrent()) return;
-      notificationsPageItems = sortNotificationItems(items);
+      const items = await hydrateNotificationItems([...rows.filter(row => visibleIds.has(row.id)), ...extraRows], waitForProfile);
+      if (!isCurrent()) return;
+      didFailNextPage = false;
+      updateNotificationWindow(index, items);
       renderNotificationsPage();
       hasLoadedFeed = true;
       void refreshNotificationsUnreadCount();
     });
   }
 
-  function runFeedRequest(load, { background = false } = {}) {
+  function runFeedRequest(load, { background = false, onError } = {}) {
     if (pageRequest && (background || !pageRequest.background)) return pageRequest.ready;
     const actor = viewer;
     const version = feedVersion;
     const request = { background };
     const isCurrent = () => pageRequest === request && viewer === actor && version === feedVersion;
     pageRequest = request;
+    if (hasLoadedFeed) syncNextNotificationPage();
     request.ready = load(actor, isCurrent).catch(error => {
       if (!isCurrent()) return;
       const unavailable = isNotificationsUnavailableError(error);
       if (unavailable) setNotificationsUnavailable(true);
       console.warn('Ошибка загрузки уведомлений:', error);
+      onError?.();
       if (!hasLoadedFeed) {
         if (unavailable) renderNotificationsPageUnavailable();
         else renderNotificationsPageError();
       }
     }).finally(() => {
-      if (pageRequest === request) pageRequest = null;
+      if (pageRequest === request) {
+        pageRequest = null;
+        if (hasLoadedFeed) syncNextNotificationPage();
+      }
     });
     return request.ready;
   }
@@ -1536,27 +1662,22 @@ export function createNotificationsPageController(context = {}) {
     if (!viewer || pageRequest || isNotificationsPageMarkingAllRead || isNotificationsPageClearingAll) return;
     if (!hasLoadedFeed) return loadNotificationsPage();
     return runFeedRequest(async (actor, isCurrent) => {
-      const deliveries = await fetchNotificationsPageRows(actor, { metadataOnly: true });
+      const index = sortNotificationItems(await fetchNotificationsPageRows(actor, { metadataOnly: true }));
       if (!isCurrent()) return;
       const previous = notificationsPageItems;
-      const byId = new Map(previous.map(item => [item.id, item]));
-      const newIds = deliveries.map(row => String(row.event_id)).filter(id => !byId.has(id));
+      const newIds = getMissingVisibleIds(index, previous);
+      if (!newIds.length && index.length === notificationsPageIndex.length && index.every((entry, position) => {
+        const saved = notificationsPageIndex[position];
+        return entry.id === saved.id && entry.readAt === saved.readAt;
+      })) return;
+      let items = [];
       if (newIds.length) {
         const rows = await fetchNotificationsPageRows(actor, { eventIds: newIds });
         if (!isCurrent()) return;
-        const items = await hydrateNotificationItems(rows);
+        items = await hydrateNotificationItems(rows);
         if (!isCurrent()) return;
-        for (const item of items) byId.set(item.id, item);
       }
-      const next = sortNotificationItems(deliveries.flatMap(row => {
-        const item = byId.get(String(row.event_id));
-        if (!item) return [];
-        // Newly fetched rows may already carry a more recent read receipt.
-        const readAt = row.read_at || item.readAt;
-        return [readAt === item.readAt ? item : { ...item, readAt }];
-      }));
-      if (next.length === previous.length && next.every((item, index) => item === previous[index])) return;
-      notificationsPageItems = next;
+      updateNotificationWindow(index, [...previous, ...items]);
       syncFeedDom(previous);
     }, { background: true });
   }

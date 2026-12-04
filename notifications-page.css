@@ -96,6 +96,15 @@
   display: none;
 }
 
+.notifications-page-next{
+  display: flex;
+  margin: 14px auto 0;
+}
+
+.notifications-page-next[hidden]{
+  display: none;
+}
+
 .notifications-page-preference{
   min-width: 0;
   display: inline-flex;
