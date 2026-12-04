@@ -113,10 +113,42 @@ await cache.writeSharedCatalogSummary('ratings', 'rating-4', ratingRows);
 await cache.writeSharedCatalogSummary('reviews', 'review-4', []);
 const cachedRatings = await cache.readSharedCatalogSummary('ratings');
 const cachedReviews = await cache.readSharedCatalogSummary('reviews');
+await cache.writeSharedCatalogSummary('ratings', 'rating-4', ratingRows, { page: 2, movieIds: ['public-movie', 'unrated'] });
+assert.deepEqual((await cache.readSharedCatalogSummary('ratings', 2)).movieIds, ['public-movie', 'unrated']);
+assert.deepEqual(await cache.readSharedCatalogSummary('ratings'), cachedRatings, 'A visible page must not replace the complete summary');
 assert.deepEqual(cachedRatings, { revision: 'rating-4', rows: ratingRows });
 assert.deepEqual(cachedReviews, { revision: 'review-4', rows: [] });
 await cache.writeSharedCatalogSummary('ratings', 'broken', [{ movie_id: 'public-movie' }]);
 assert.equal(await cache.readSharedCatalogSummary('ratings'), null, 'Invalid aggregates must be fetched again');
+
+const ratingQueries = [];
+const publicRatings = [{ movie_id: 'rated', votes_count: 2, average_rating: 7, rating_sum: 14 }];
+const ratingScopeSandbox = vm.createContext({
+  movieRatingStatsByMovieId: new Map([['old', { count: 1 }]]),
+  catalogRatingStatsAvailable: true, catalogRatingSummaryRevision: 'old',
+  getAuthSessionController: () => ({ captureSession: () => ({ isCurrent: () => true }) }),
+  createRatingStatsRequest: () => makeQuery => makeQuery(),
+  getPublicCatalogClient: () => ({ from: table => ({ select: () => ({
+    in(column, ids) { ratingQueries.push({ table, column, ids }); return { data: publicRatings }; },
+    order() { ratingQueries.push({ table, full: true }); return { data: publicRatings }; }
+  }) }) }),
+  fetchAllSupabaseRowsResult: callback => callback(),
+  catalogReturnCacheTools: { writeSharedCatalogSummary: () => {} },
+  markCatalogDataChanged() {}
+});
+for (const name of ['fetchMovieRatingStats', 'applyMovieRatingStatsRows', 'upsertMovieRatingStatsRows', 'applyMovieRatingStatsSnapshotRows', 'hasConfirmedMovieRatingStats']) {
+  vm.runInContext(functionSource(name), ratingScopeSandbox);
+}
+await ratingScopeSandbox.fetchMovieRatingStats('new', null, { movieIds: ['rated', 'unrated'], cachePage: 2 });
+assert.deepEqual(ratingQueries, [{ table: 'movie_rating_stats', column: 'movie_id', ids: ['rated', 'unrated'] }]);
+assert.equal(ratingScopeSandbox.catalogRatingStatsAvailable, false);
+assert.equal(ratingScopeSandbox.movieRatingStatsByMovieId.get('unrated').count, 0);
+assert.equal(ratingScopeSandbox.hasConfirmedMovieRatingStats('old'), false, 'A changed rating revision invalidates older page aggregates');
+ratingScopeSandbox.applyMovieRatingStatsSnapshotRows([{ movie_id: 'unrated', count: 0 }]);
+assert.equal(ratingScopeSandbox.hasConfirmedMovieRatingStats('unrated'), true, 'A restored zero-vote rating stays confirmed');
+await ratingScopeSandbox.fetchMovieRatingStats('new');
+assert.equal(ratingQueries.at(-1).full, true);
+assert.equal(ratingScopeSandbox.catalogRatingStatsAvailable, true);
 const neighborLinks = { id: 'public-movie', kinopoisk_url: null, imdb_url: 'https://imdb.com/title/tt123/',
   letterboxd_url: null, rottentomatoes_url: null };
 const editedLinks = { ...neighborLinks, id: 'edited', imdb_url: null };
@@ -166,7 +198,7 @@ const initialLoadSandbox = vm.createContext({
     assert.equal(callback, revisionTimeout);
     revisionTimeout = undefined;
   },
-  catalogRatingSummaryRevision: null, catalogReviewSummaryRevision: null,
+  catalogRatingSummaryRevision: null, catalogRatingRevisionHint: null, catalogReviewSummaryRevision: null,
   catalogLinksDeferredDuringRestore: true,
   requestAnimationFrame: callback => callback(), window: { setTimeout: callback => callback() },
   ym(counterId, method, params) {
@@ -450,7 +482,7 @@ assert.equal(movieReads.length, readsBeforeShared + 2, 'An unverified shared ind
 const linkCacheSandbox = vm.createContext({
   allMovies: [{ id: 'linked' }, { id: 'empty' }, { id: 'failed' }, { id: 'pending' }],
   moviesLoadedSuccessfully: true, CATALOG_SESSION_SNAPSHOT_VERSION: 1, APP_BUILD_VERSION: 'test',
-  catalogMovieIndexRevision: 'first', catalogMovieWindow: null, catalogRatingSummaryRevision: null, catalogReviewSummaryRevision: null,
+  catalogMovieIndexRevision: 'first', catalogMovieWindow: null, catalogRatingSummaryRevision: null, catalogRatingRevisionHint: null, catalogReviewSummaryRevision: null,
   catalogRatingStatsAvailable: true,
   catalogMovieLinksById: new Map([
     ['linked', { row: { id: 'linked', imdb_url: '/original' } }],

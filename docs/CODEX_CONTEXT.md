@@ -361,7 +361,9 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-The recorded performance priorities are complete.
+1. Read the reviewed movie IDs on demand when the catalog filter needs them.
+2. Measure repeated public catalog reads across visitors and evaluate a shared server cache with freshness checks after edits.
+3. Keep the authentication redirect handler available on startup and load form-only code when the user opens a form.
 
 Completed performance priorities:
 
@@ -378,6 +380,7 @@ Completed performance priorities:
 11. Completed. Load ordinary catalog pages in 40-row windows with an exact total and read the complete index on demand.
 12. Completed. Include the selected Russian poster URL in catalog rows and reuse it during preference changes.
 13. Completed. Start first-page data before interface scripts and plan other catalog reads independently of rendering modules.
+14. Completed. Read public rating aggregates for the visible catalog cards. Preserve a separate complete summary for rating ranges and monthly rating sorting.
 
 Earlier optimization work:
 

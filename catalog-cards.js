@@ -346,7 +346,7 @@ export function createCatalogCardController(context = {}) {
   }
 
   function getMovieCardRatingText(movieId) {
-    if (areRatingStatsPending()) {
+    if (areRatingStatsPending(movieId)) {
       return { value: '—', meta: '(загрузка…)' };
     }
     if (!hasConfirmedMovieRatingStats(movieId)) return { value: '—', meta: '(недоступно)' };

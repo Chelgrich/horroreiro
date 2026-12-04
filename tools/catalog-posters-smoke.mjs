@@ -131,6 +131,8 @@ function fixture() {
     getCatalogDomRenderSignature: ({ paginationState }) => `${paginationState.currentPage}:${prefer}`,
     getCatalogPaginationSlots() {}, renderActiveFilterChips() {}, syncQuickPresetButtons() {},
     isCatalogFilterDataPending: () => false,
+    catalogNeedsFullRatings: () => false,
+    requestCatalogRatings() {},
     getMissingCatalogUserFilterCollections: () => [],
     catalogLinksDeferredDuringRestore: false,
     loadDeferredCatalogUserState() {},

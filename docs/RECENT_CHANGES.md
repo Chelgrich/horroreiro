@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Load ratings for the current catalog cards
+
+- List pages request public aggregates only for the current 40 cards. The rating range and the monthly rating sort still wait for the full summary. Ratings stay unknown until a valid response confirms them, including movies without votes. Verified page summaries can be reused across tabs when both the rating revision and movie IDs match.
+
 ## 2026-12-04 — Style the catalog load error
 
 - When the initial catalog read fails, show a full-width panel with the same icon, heading and action styles as empty search results. The reload button retries the current page. Existing cards stay visible when a background read fails.

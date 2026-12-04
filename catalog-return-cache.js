@@ -76,16 +76,21 @@ export function writeSharedCatalogLinks(revision, rows) {
   return writeSharedCatalogEntry(sharedLinksKey, { revision, rows });
 }
 
-export async function readSharedCatalogSummary(kind) {
-  const summary = await readSharedCatalogEntry(`/catalog-summary-v1/${kind}`);
+function getSharedCatalogSummaryKey(kind, page) {
+  return `/catalog-summary-v1/${kind}${page ? `/${page}` : ''}`;
+}
+
+export async function readSharedCatalogSummary(kind, page = null) {
+  const summary = await readSharedCatalogEntry(getSharedCatalogSummaryKey(kind, page));
   return typeof summary?.revision === 'string' && summary.revision && Array.isArray(summary.rows) &&
+    (!page || (Array.isArray(summary.movieIds) && summary.movieIds.every(id => typeof id === 'string' && id))) &&
     summary.rows.every(row => typeof row?.movie_id === 'string' && row.movie_id &&
       (kind !== 'ratings' || [row.average_rating, row.votes_count, row.rating_sum].every(Number.isFinite)))
     ? summary : null;
 }
 
-export function writeSharedCatalogSummary(kind, revision, rows) {
-  return writeSharedCatalogEntry(`/catalog-summary-v1/${kind}`, { revision, rows });
+export function writeSharedCatalogSummary(kind, revision, rows, { page = null, movieIds } = {}) {
+  return writeSharedCatalogEntry(getSharedCatalogSummaryKey(kind, page), { revision, rows, movieIds });
 }
 
 export function markCatalogFastReturnPending({

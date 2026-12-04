@@ -549,6 +549,7 @@ let catalogMovieWindow = null;
 let catalogWindowRequest = null;
 let catalogFullIndexRequest = null;
 let catalogRatingSummaryRevision = null;
+let catalogRatingRevisionHint = null;
 let catalogReviewSummaryRevision = null;
 let catalogLinksDeferredDuringRestore = false;
 let catalogMovieLinksById = new Map();
@@ -4803,7 +4804,7 @@ function applyMovieRatingStatsSnapshotRows(rows) {
     const sum = Number(row?.sum || 0);
     const average = Number(row?.average || 0);
 
-    if (!movieId || count <= 0) {
+    if (!movieId || count < 0) {
       return;
     }
 
@@ -5790,6 +5791,7 @@ function hydrateCatalogFromSessionSnapshot(snapshot = readCatalogSessionSnapshot
   catalogMovieWindow = snapshot.movieWindow ?? null;
   catalogMovieLinksById = new Map((snapshot.movieLinks || []).map(row => [String(row.id), { row }]));
   catalogRatingSummaryRevision = snapshot.ratingSummaryRevision || null;
+  catalogRatingRevisionHint = catalogRatingSummaryRevision;
   catalogReviewSummaryRevision = snapshot.reviewSummaryRevision || null;
   moviesLoadedSuccessfully = allMovies.length > 0;
   rebuildCatalogMovieMeta();
@@ -8089,7 +8091,7 @@ function getCatalogCardControllerContext() {
     getCatalogMovieCardLinksHtml,
     getMovieAverageRating,
     getMovieVotesCount,
-    areRatingStatsPending: areInitialCatalogRatingStatsPending,
+    areRatingStatsPending: movieId => areInitialCatalogRatingStatsPending() && !hasConfirmedMovieRatingStats(movieId),
     hasConfirmedMovieRatingStats,
     getVotesLabel,
     getCatalogProfileRatingHtml,
@@ -10821,6 +10823,7 @@ async function readCatalogPage(page, firstPageRequest = null) {
 }
 
 function applyCatalogMovieWindow(snapshot, sharedLinks) {
+  catalogRatingRevisionHint = snapshot.ratings ?? catalogRatingRevisionHint;
   const revision = snapshot.movie_index || null;
   if (!revision || revision !== catalogMovieIndexRevision) {
     catalogMovieLinksById = new Map();
@@ -10964,6 +10967,44 @@ function refreshCatalogAfterInitialRatingStats() {
   }
 
   persistCatalogSessionSnapshot();
+}
+
+function catalogNeedsFullRatings() {
+  return isCatalogRatingRangeActive() || viewMode?.value === 'releases';
+}
+
+function requestCatalogRatings(movieIds = null) {
+  const revision = catalogRatingRevisionHint;
+  const scope = movieIds ? movieIds.join(',') : 'full';
+  const active = initialCatalogRatingLoad;
+  const complete = movieIds ? movieIds.every(hasConfirmedMovieRatingStats) : catalogRatingStatsAvailable;
+  if (complete && (!revision || catalogRatingSummaryRevision === revision)) {
+    if (active && !active.statsPending && active.scope !== scope) initialCatalogRatingLoad = null;
+    return;
+  }
+
+  if (active?.scope === scope && active.revision === revision && active.isCurrent()) return;
+
+  const { isCurrent: isSessionCurrent } = getAuthSessionController().captureSession();
+  const load = { scope, revision, statsPending: true, isCurrent: () =>
+    isSessionCurrent() && initialCatalogRatingLoad === load && catalogRatingRevisionHint === revision };
+  initialCatalogRatingLoad = load;
+  const cachePage = movieIds && catalogMovieWindow?.page;
+  load.ready = new Promise(resolve => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
+    .then(async () => {
+      if (!load.isCurrent()) return;
+      const readSummary = page => catalogReturnCacheTools.readSharedCatalogSummary('ratings', page);
+      const sharedPage = revision && cachePage ? await readSummary(cachePage) : null;
+      const scopedSummary = sharedPage?.revision === revision && movieIds?.every(id => sharedPage.movieIds?.includes(id))
+        ? sharedPage : null;
+      const sharedSummary = scopedSummary || (revision && await readSummary());
+      if (load.isCurrent()) await fetchMovieRatingStats(revision, sharedSummary, { movieIds, cachePage, isCurrent: load.isCurrent });
+    })
+    .catch(error => console.warn('Ошибка фоновой загрузки статистики оценок:', error))
+    .then(() => {
+      load.statsPending = false;
+      if (load.isCurrent()) refreshCatalogAfterInitialRatingStats();
+    }).catch(error => console.warn('Ошибка обновления рейтингов каталога:', error));
 }
 
 function getRenderedCatalogMovieIds() {
@@ -11119,13 +11160,16 @@ function getPublicCatalogClient() {
   return publicCatalogClient;
 }
 
-async function fetchMovieRatingStats(summaryRevision = null, sharedSummary = null) {
-  const { isCurrent } = getAuthSessionController().captureSession();
+async function fetchMovieRatingStats(summaryRevision = null, sharedSummary = null, options = {}) {
+  const { movieIds = null, cachePage = null, isCurrent = getAuthSessionController().captureSession().isCurrent } = options;
   const cachedRows = summaryRevision && sharedSummary?.revision === summaryRevision ? sharedSummary.rows : null;
-  const { data, error } = cachedRows ? { data: cachedRows } : await fetchAllSupabaseRowsResult(() => getPublicCatalogClient()
+  const makeQuery = () => getPublicCatalogClient()
     .from('movie_rating_stats')
-    .select('movie_id, average_rating, votes_count, rating_sum')
-    .order('movie_id', { ascending: true }), createRatingStatsRequest(isCurrent));
+    .select('movie_id, average_rating, votes_count, rating_sum');
+  const request = createRatingStatsRequest(isCurrent);
+  const { data, error } = cachedRows ? { data: cachedRows }
+    : movieIds ? await request(() => makeQuery().in('movie_id', movieIds))
+    : await fetchAllSupabaseRowsResult(() => makeQuery().order('movie_id', { ascending: true }), request);
 
   if (!isCurrent()) return;
 
@@ -11134,10 +11178,23 @@ async function fetchMovieRatingStats(summaryRevision = null, sharedSummary = nul
     return;
   }
 
-  applyMovieRatingStatsRows(data || []);
-  catalogRatingStatsAvailable = true;
+  if (movieIds) {
+    if (summaryRevision && catalogRatingSummaryRevision !== summaryRevision) {
+      movieRatingStatsByMovieId.clear();
+      catalogRatingStatsAvailable = false;
+    }
+    const ids = new Set(movieIds);
+    const rows = (data || []).filter(row => ids.has(String(row.movie_id)));
+    upsertMovieRatingStatsRows(rows, movieIds);
+    if (!cachedRows && summaryRevision && cachePage) {
+      void catalogReturnCacheTools.writeSharedCatalogSummary('ratings', summaryRevision, rows, { page: cachePage, movieIds });
+    }
+  } else {
+    applyMovieRatingStatsRows(data || []);
+    catalogRatingStatsAvailable = true;
+    if (!cachedRows && summaryRevision) void catalogReturnCacheTools?.writeSharedCatalogSummary('ratings', summaryRevision, data || []);
+  }
   catalogRatingSummaryRevision = summaryRevision;
-  if (!cachedRows && summaryRevision) void catalogReturnCacheTools?.writeSharedCatalogSummary('ratings', summaryRevision, data || []);
 }
 
 async function fetchMovieRatingStatsForMovie(movieId) {
@@ -11643,6 +11700,7 @@ async function reloadCatalogData({
     catalogMovieLinksById = new Map(sharedLinkRows.map(row => [row.id, { row }]));
     applyCatalogMovieIndex(sharedIndex.movies, sharedIndex.revision);
   }
+  if (!windowSnapshot) catalogRatingRevisionHint = revisions?.ratings ?? catalogRatingRevisionHint;
   const canReuse = (revision, saved) => allowRevisionReuse && Boolean(revision) && revision === saved;
   const reuseRatings = canReuse(revisions?.ratings, catalogRatingSummaryRevision);
   const reuseReviews = canReuse(revisions?.reviews, catalogReviewSummaryRevision);
@@ -12931,7 +12989,7 @@ async function deleteMovie(movieId, movieTitle) {
       resetFormToCreateMode();
     }
 
-    await reloadCatalogData({ showSkeleton: false });
+    await reloadCatalogData({ showSkeleton: false, deferRatingStats: !catalogNeedsFullRatings() });
     rerenderCatalogAfterDataReload(null, FULL_CATALOG_RERENDER_PRESETS.preserveScrollOnly);
 
     setMovieFormStatus(`Фильм "${movieTitle}" удалён.`);
@@ -15351,6 +15409,9 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
     return;
   }
 
+  const needsFullRatings = catalogNeedsFullRatings();
+  if (needsFullRatings) requestCatalogRatings();
+
   if (isCatalogFilterDataPending()) {
     setCatalogBusyState(true);
     return;
@@ -15377,6 +15438,7 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
     selectedSortMode,
     filterState
   } = getCatalogDerivedState();
+  if (!needsFullRatings && pageMovies.length) requestCatalogRatings(pageMovies.map(movie => String(movie.id)));
 
   if (paginationState.currentPage !== requestedCatalogPage) {
     saveCatalogState();
@@ -16059,6 +16121,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
         const backgroundCatalogLoadState = await reloadCatalogData({
           showSkeleton: false,
           refreshFilters: false,
+          deferRatingStats: !catalogNeedsFullRatings(),
           catalogRevisionsRequest: fromBackForwardCache ? null : catalogRevisionsRequest,
           allowRevisionReuse: fromBackForwardCache || performance.getEntriesByType('navigation')[0]?.type !== 'reload'
         });
@@ -16080,6 +16143,9 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
           const canPatchCards = canSkipUnchangedCards && previousRenderState === getCatalogRenderStateSignature();
           preserveWindowScrollPosition(() => renderMovies({ updatedMovieIds: canPatchCards ? updatedMovieIds : null }));
         } else {
+          const { pageMovies } = getCatalogDerivedState();
+          if (catalogNeedsFullRatings()) requestCatalogRatings();
+          else if (pageMovies.length) requestCatalogRatings(pageMovies.map(movie => String(movie.id)));
           scheduleCatalogPageMovieLinks();
           void loadDeferredCatalogUserState();
         }
@@ -16126,45 +16192,15 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
     !presetPatch?.reviewedOnly
   );
   initialCatalogReviewSummaryPending = deferReviewSummary;
-  const deferRatingStats = (
-    !hydrationState.didHydrateCatalogFromSnapshot &&
-    !hasCatalogRatingRange(initialCatalogState?.ratingFrom, initialCatalogState?.ratingTo) &&
-    !hasCatalogRatingRange(presetPatch?.ratingFrom, presetPatch?.ratingTo)
-  );
-  const ratingLoad = deferRatingStats ? {
-    ...getAuthSessionController().captureSession(),
-    statsPending: true,
-    ready: null
-  } : null;
-  initialCatalogRatingLoad = ratingLoad;
 
   const finishInitialCatalogLoad = catalogLoadState => {
     signalCatalogShellReady();
 
-    const afterFirstRender = ratingLoad || deferReviewSummary
-      ? new Promise(resolve => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
-      : null;
     if (deferReviewSummary) {
-      afterFirstRender.then(() => loadDeferredInitialCatalogReviewSummary(catalogLoadState.revisions?.reviews, catalogLoadState.sharedReviews))
+      new Promise(resolve => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
+        .then(() => loadDeferredInitialCatalogReviewSummary(catalogLoadState.revisions?.reviews, catalogLoadState.sharedReviews))
         .catch(error => console.error('Ошибка фонового обновления сводки рецензий:', error));
     }
-
-    if (!ratingLoad) return;
-
-    ratingLoad.ready = afterFirstRender
-      .then(() => ratingLoad.isCurrent() && fetchMovieRatingStats(catalogLoadState.revisions?.ratings, catalogLoadState.sharedRatings))
-      .catch(error => {
-        console.error('Ошибка фоновой загрузки статистики оценок:', error);
-      })
-      .then(() => {
-        ratingLoad.statsPending = false;
-        if (!ratingLoad.isCurrent() || !isCatalogPage()) return;
-        refreshCatalogAfterInitialRatingStats();
-      })
-      .catch(error => console.error('Ошибка обновления карточек каталога:', error))
-      .finally(() => {
-        if (initialCatalogRatingLoad === ratingLoad) initialCatalogRatingLoad = null;
-      });
   };
 
   const canKeepEarlyDom = Boolean(
@@ -16180,7 +16216,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
     catalogRevisionsRequest,
     catalogLoadDataRequest,
     useSharedCatalogData: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom && allowSharedCatalogCache,
-    deferRatingStats,
+    deferRatingStats: true,
     deferReviewSummary,
     windowPage
   });
