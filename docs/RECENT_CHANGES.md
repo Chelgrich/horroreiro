@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-04 — Load auth forms on demand
+
+- Ordinary pages restore the Supabase session without fetching the forms controller. Opening the form loads it once, including sign-in prompts from protected actions. Confirmation and recovery links load the controller during startup and use the URL captured before SDK initialization.
+- Session restoration still checks the pending recovery marker before accepting a viewer. The session controller handles sign-out independently of the forms.
+
 ## 2026-12-04 — Revalidate catalog pages in a single public request
 
 - The ordinary catalog reads its card rows, external links, rating aggregates, pagination and revisions from one SQL snapshot. A warm return supplies its movie and rating versions. Matching versions return metadata only, and a rating-only change returns aggregates for the visible page.

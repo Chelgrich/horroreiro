@@ -12,7 +12,6 @@ export function createUserPageController(context = {}) {
     fetchProfileFollowing,
     setProfileFollowing,
     openAuthModal,
-    showAuthMessage,
     showAppMessage,
     getUserPageAvatarMediaHtml,
     supabaseClient = null,
@@ -103,8 +102,7 @@ export function createUserPageController(context = {}) {
     if (!followingId) return;
     const followerId = String(getCurrentUser()?.id || '');
     if (!shouldUseAuthenticatedUi() || !followerId) {
-      openAuthModal();
-      showAuthMessage('Войди, чтобы отслеживать профили.', 'info', true);
+      openAuthModal('Войди, чтобы отслеживать профили.', 'info', true);
       return;
     }
     const requestKey = `${followerId}:${followingId}`;

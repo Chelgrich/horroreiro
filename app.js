@@ -191,6 +191,8 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   throw new Error('Не заданы переменные окружения SUPABASE_URL и SUPABASE_ANON_KEY');
 }
 
+let initialAuthUrl = window.location.href;
+const PASSWORD_RECOVERY_PENDING_KEY = 'horroreiro_password_recovery_pending';
 const supabaseClient = window.supabase.createClient(
   SUPABASE_URL,
   SUPABASE_ANON_KEY,
@@ -7539,7 +7541,7 @@ async function verifyCurrentUserAdmin(isCurrent) {
 }
 
 function shouldUseAuthenticatedUi() {
-  return Boolean(currentUser) && !getAuthUiController().isRecoveryMode();
+  return Boolean(currentUser) && !authUiController?.isRecoveryMode();
 }
 
 function getMovieUserRatingKey(movieId, userId) {
@@ -7776,7 +7778,7 @@ async function loadAccountHeaderController() {
   const { createAccountHeaderController } = await import(getLazyFeatureModuleUrl('account-header-controller.js'));
   accountHeaderController ??= createAccountHeaderController({
     openLogin: openAuthModal,
-    logout: () => getAuthUiController().logout(),
+    logout: logoutCurrentUser,
     unreadRefreshInterval: NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS,
     refreshUnread: options => {
       if (!notificationsUnreadRefreshPromise) void refreshNotificationsUnreadCount(options);
@@ -7829,17 +7831,25 @@ function syncAccountHeader({ ready = true } = {}) {
 
 let authUiController = null;
 let authUiControllerPromise = null;
+let authUiLoadRetry = 0;
 
-function getAuthUiController() {
-  if (!authUiController) throw new Error('Auth UI controller is not loaded.');
-  return authUiController;
+function needsAuthRedirectUi(href) {
+  const { searchParams, hash } = new URL(href);
+  const fragment = new URLSearchParams(hash.slice(1));
+  const param = name => searchParams.get(name) || fragment.get(name) || '';
+  return ['recovery', 'signup', 'email', 'email_change'].includes(param('type').toLowerCase()) ||
+    param('auth_action').toLowerCase() === 'password-recovery' ||
+    ['code', 'token_hash', 'access_token', 'refresh_token', 'error', 'error_code', 'error_description'].some(param);
 }
 
 function loadAuthUiController() {
   if (!authUiControllerPromise) {
-    authUiControllerPromise = import(getLazyFeatureModuleUrl('auth-ui-controller.js')).then(module => {
+    const url = getLazyFeatureModuleUrl('auth-ui-controller.js');
+    const importUrl = authUiLoadRetry ? `${url}&retry=${authUiLoadRetry}` : url;
+    authUiControllerPromise = import(importUrl).then(module => {
       authUiController = module.createAuthUiController({
         supabaseClient, withAuthRequestTimeout, getCurrentUser: () => currentUser,
+        passwordRecoveryPendingKey: PASSWORD_RECOVERY_PENDING_KEY,
         captureSession: () => getAuthSessionController().captureAuthSession(),
         isValidDisplayNameValue,
         isDisplayNameAvailable: async name => (await loadProfileSettingsActions()).isDisplayNameAvailable(name),
@@ -7849,15 +7859,35 @@ function loadAuthUiController() {
         onModeChanged: updateAuthUI
       });
       return authUiController;
-    }).catch(error => { authUiControllerPromise = null; throw error; });
+    }).catch(error => {
+      authUiLoadRetry += 1;
+      authUiControllerPromise = null;
+      throw error;
+    });
   }
   return authUiControllerPromise;
 }
 
-function openAuthModal() { return getAuthUiController().open(); }
-function closeAuthModal(options) { return getAuthUiController().close(options); }
-function showAuthMessage(...args) { return getAuthUiController().showMessage(...args); }
-function trackEmailConfirmedLoginIfNeeded() { return getAuthUiController().trackEmailConfirmedLoginIfNeeded(); }
+async function openAuthModal(message, ...messageArgs) {
+  try {
+    const controller = await loadAuthUiController();
+    controller.open();
+    if (message && controller.isOpen()) controller.showMessage(message, ...messageArgs);
+  } catch (error) {
+    console.error('Ошибка загрузки формы входа:', error);
+    showAppMessage('Не удалось загрузить форму входа. Попробуй ещё раз.', 'error', true);
+  }
+}
+
+async function logoutCurrentUser() {
+  try {
+    await getAuthSessionController().signOut();
+    window.location.replace(window.location.pathname + window.location.search);
+  } catch (error) {
+    console.error('Ошибка выхода:', error);
+    showAppMessage(getReadableAuthErrorMessage(error, 'Не удалось выйти. Попробуй ещё раз.'), 'error', true);
+  }
+}
 
 let authSessionControllerPromise = null;
 let authSessionController = null;
@@ -7881,11 +7911,11 @@ function loadAuthSessionController() {
             }
             return Promise.all([fetchMovieRatings(), fetchMovieWatchlist()]);
           },
-          hasPendingRecovery: () => getAuthUiController().hasPendingRecovery(),
-          isRecoveryEntryPage: () => getAuthUiController().isRecoveryEntryPage(),
+          hasPendingRecovery: () => Boolean(localStorage.getItem(PASSWORD_RECOVERY_PENDING_KEY)),
+          isRecoveryEntryPage: () => Boolean(authUiController?.isRecoveryEntryPage()),
           clearLocalRecoverySession,
-          onPasswordRecovery: () => getAuthUiController().enterRecovery(),
-          trackEmailConfirmedLoginIfNeeded
+          onPasswordRecovery: () => authUiController.enterRecovery(),
+          trackEmailConfirmedLoginIfNeeded: () => authUiController?.trackEmailConfirmedLoginIfNeeded()
         });
         return authSessionController;
       })
@@ -10239,7 +10269,7 @@ function updateAuthUI() {
     moviePageAdminActions.classList.toggle('is-visible', shouldShowAuthenticatedUi && isAdmin && isMoviePage());
   }
 
-  getAuthUiController().syncAuthState();
+  authUiController?.syncAuthState();
 
   let didResetUserOnlyCatalogFilters = false;
 
@@ -15681,7 +15711,7 @@ function bindSharedUiEvents() {
     }
 
     if (Boolean(authUiController?.isOpen())) {
-      closeAuthModal();
+      void authUiController.close();
       return;
     }
 
@@ -16298,7 +16328,7 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
 
   if (hydrationState.didHydrateCatalogFromSnapshot) {
     preserveWindowScrollPosition(renderMovies);
-  } else if (restoredUser && !getAuthUiController().isRecoveryMode()) {
+  } else if (restoredUser && !authUiController?.isRecoveryMode()) {
     syncCatalogAfterAuthChange();
   } else {
     renderMovies();
@@ -17022,7 +17052,6 @@ function getUserPageControllerContext() {
     fetchProfileFollowing,
     setProfileFollowing,
     openAuthModal,
-    showAuthMessage,
     showAppMessage,
     getUserPageAvatarMediaHtml,
     supabaseClient,
@@ -18047,10 +18076,14 @@ async function initDetectedPage() {
 }
 
 async function initSharedApp() {
-  const initialAuthUrl = window.location.href;
+  const authRedirectUrl = initialAuthUrl ?? window.location.href;
+  initialAuthUrl = null;
   rememberAppBuildVersion();
 
-  await Promise.all([loadProfileUtils(), loadAuthSessionController(), loadAuthUiController(), loadAccountHeaderController()]);
+  const [redirectUi] = await Promise.all([
+    needsAuthRedirectUi(authRedirectUrl) ? loadAuthUiController() : null,
+    loadProfileUtils(), loadAuthSessionController(), loadAccountHeaderController()
+  ]);
 
   bindWindowScrollIntentTracker();
   bindCustomSelectGlobalEvents();
@@ -18059,7 +18092,7 @@ async function initSharedApp() {
   bindSharedUiEvents();
   bindSecondaryPageSnapshotEvents();
 
-  await getAuthUiController().initializeRedirect(initialAuthUrl);
+  if (redirectUi) await redirectUi.initializeRedirect(authRedirectUrl);
 
   return true;
 }

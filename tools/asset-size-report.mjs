@@ -20,7 +20,6 @@ const startupProfiles = {
     'app-page-runtime.js',
     'app.js',
     'auth-session-controller.js',
-    'auth-ui-controller.js',
     'account-header-controller.js',
     'profile-utils.js'
   ],
@@ -33,7 +32,6 @@ const startupProfiles = {
     'app-page-runtime.js',
     'app.js',
     'auth-session-controller.js',
-    'auth-ui-controller.js',
     'account-header-controller.js',
     'profile-utils.js'
   ],
@@ -46,7 +44,6 @@ const startupProfiles = {
     'app-page-runtime.js',
     'app.js',
     'auth-session-controller.js',
-    'auth-ui-controller.js',
     'account-header-controller.js',
     'profile-utils.js'
   ],
@@ -59,7 +56,6 @@ const startupProfiles = {
     'app-page-runtime.js',
     'app.js',
     'auth-session-controller.js',
-    'auth-ui-controller.js',
     'account-header-controller.js',
     'profile-utils.js'
   ],
@@ -72,7 +68,6 @@ const startupProfiles = {
     'app-page-runtime.js',
     'app.js',
     'auth-session-controller.js',
-    'auth-ui-controller.js',
     'account-header-controller.js',
     'profile-utils.js'
   ],
@@ -85,7 +80,6 @@ const startupProfiles = {
     'app-page-runtime.js',
     'app.js',
     'auth-session-controller.js',
-    'auth-ui-controller.js',
     'account-header-controller.js',
     'profile-utils.js'
   ],
@@ -98,7 +92,6 @@ const startupProfiles = {
     'app-page-runtime.js',
     'app.js',
     'auth-session-controller.js',
-    'auth-ui-controller.js',
     'account-header-controller.js',
     'profile-utils.js',
     'assets/directors-admin-app.js'

@@ -9,6 +9,7 @@ function fixture() {
   let pendingRecovery = false;
   let recoveryEntry = false;
   let sessionResult = { data: { session: null }, error: null };
+  let signOutError = null;
   let profileWait = null;
   const tasks = [];
   const identities = [];
@@ -18,6 +19,7 @@ function fixture() {
   const controller = createAuthSessionController({
     supabaseClient: { auth: {
       getSession: () => sessionResult,
+      signOut: async () => ({ error: signOutError }),
       onAuthStateChange: handler => { subscriptions += 1; callback = handler; }
     } },
     withAuthRequestTimeout: promise => promise,
@@ -40,6 +42,7 @@ function fixture() {
     get user() { return user; }, get subscriptions() { return subscriptions; },
     emit: (event, id, token) => callback(event, id ? { user: { id }, access_token: token } : null),
     setSession: result => { sessionResult = result; },
+    setSignOutError: error => { signOutError = error; },
     pauseProfiles: promise => { profileWait = promise; },
     setRecovery: (pending, entry) => { pendingRecovery = pending; recoveryEntry = entry; },
     async flush() { for (let i = 0; tasks.length; i += 1) { assert(i < 20, 'Auth refresh must not loop'); await tasks.shift()(); } }
@@ -47,6 +50,9 @@ function fixture() {
 }
 
 const queued = fixture();
+await queued.controller.signOut();
+queued.setSignOutError(new Error('offline'));
+await assert.rejects(queued.controller.signOut(), /offline/);
 let pageRefreshes = 0;
 queued.controller.bindSharedAuthStateListener({ onAfterAuthSync: () => { pageRefreshes += 1; } });
 queued.controller.bindSharedAuthStateListener({ onAfterAuthSync: () => { pageRefreshes += 1; } });

@@ -85,6 +85,7 @@ function fixture(url = 'https://fixture.test/?keep=yes') {
   globalThis.requestAnimationFrame = callback => callback();
   globalThis.setTimeout = (callback, delay) => { timers.push({ callback, delay }); return timers.length; };
   const controller = createAuthUiController({ supabaseClient: { auth }, withAuthRequestTimeout: value => value,
+    passwordRecoveryPendingKey: 'horroreiro_password_recovery_pending',
     getCurrentUser: () => user, captureSession: () => { const version = epoch; return { isCurrent: () => epoch === version }; },
     isValidDisplayNameValue: name => /^[a-zA-Z0-9_]{3,24}$/.test(name), isDisplayNameAvailable: () => available,
     getReadableAuthErrorMessage: (error, fallback) => error?.message || fallback,
@@ -142,7 +143,7 @@ try {
   f.fill(); await f.click('forgotPasswordButton');
   assert.equal(f.calls.at(-1)[1], 'fixture@example.test');
   assert.equal(new URL(f.calls.at(-1)[2].redirectTo).searchParams.get('auth_action'), 'password-recovery');
-  assert(f.controller.hasPendingRecovery()); assert(!f.get('submit').disabled);
+  assert(f.storage.has('horroreiro_password_recovery_pending')); assert(!f.get('submit').disabled);
   f.results.resetPasswordForEmail = { error: { message: 'offline reset' } };
   await f.click('forgotPasswordButton'); assert.equal(f.get('authMessage').textContent, 'offline reset');
   assert(!f.get('submit').disabled);
@@ -167,7 +168,7 @@ try {
 
   f = fixture(); f.controller.enterRecovery(); await f.controller.close();
   assert.deepEqual(f.calls.at(-1), ['signOut', { scope: 'global' }]);
-  assert(!f.controller.hasPendingRecovery()); assert(!f.controller.isRecoveryMode());
+  assert(!f.storage.has('horroreiro_password_recovery_pending')); assert(!f.controller.isRecoveryMode());
 
   f = fixture(); f.controller.enterRecovery(); f.fill(); f.get('loginPasswordConfirm').value = f.get('loginPassword').value;
   const session = deferred(); f.results.getSession = session.promise; const saving = f.submit();

@@ -1,5 +1,6 @@
 export function createAuthUiController(context) {
   const { supabaseClient, withAuthRequestTimeout, getCurrentUser, captureSession,
+    passwordRecoveryPendingKey: PASSWORD_RECOVERY_PENDING_KEY,
     isValidDisplayNameValue, isDisplayNameAvailable, getReadableAuthErrorMessage,
     showToastMessage, clearToastMessage, showAppMessage, trackGoal,
     syncBodyScrollLock, closeAuthPopoverMenu, closeProfileSettings, onModeChanged
@@ -22,7 +23,6 @@ export function createAuthUiController(context) {
   let didConsumeEmailConfirmationRedirect = false;
   const EMAIL_CONFIRMATION_PENDING_KEY = 'horroreiro_email_confirmation_pending';
   const EMAIL_CONFIRMATION_TRACKED_KEY = 'horroreiro_email_confirmation_tracked';
-  const PASSWORD_RECOVERY_PENDING_KEY = 'horroreiro_password_recovery_pending';
   const PASSWORD_RECOVERY_ACTION_PARAM = 'auth_action';
   const PASSWORD_RECOVERY_ACTION_VALUE = 'password-recovery';
   let isAuthModalOpen = false;
@@ -918,29 +918,6 @@ export function createAuthUiController(context) {
     }
   }
 
-  async function logout() {
-    try {
-      const { error } = await withAuthRequestTimeout(
-        supabaseClient.auth.signOut(),
-        'Не удалось выйти. Проверь соединение и попробуй снова.'
-      );
-
-      if (error) {
-        console.error('Ошибка выхода:', error);
-        showAuthMessage('Не удалось выйти.', 'error');
-        return;
-      }
-
-      window.location.replace(window.location.pathname + window.location.search);
-    } catch (error) {
-      console.error('Ошибка выхода:', error);
-      showAuthMessage(
-        getReadableAuthErrorMessage(error, 'Не удалось выйти. Попробуй ещё раз.'),
-        'error'
-      );
-    }
-  }
-
   function handlePasswordRecoveryEntry(hasPasswordRecoveryRedirect) {
     if (!hasPasswordRecoveryRedirect) {
       return;
@@ -989,9 +966,8 @@ export function createAuthUiController(context) {
     }
   }
 
-  return { open: openAuthModal, close: closeAuthModal, logout, isOpen: () => isAuthModalOpen,
+  return { open: openAuthModal, close: closeAuthModal, isOpen: () => isAuthModalOpen,
     isRecoveryMode: () => isPasswordRecoveryMode, isRecoveryEntryPage: () => isPasswordRecoveryEntryPage,
-    hasPendingRecovery: () => Boolean(localStorage.getItem(PASSWORD_RECOVERY_PENDING_KEY)),
     enterRecovery: () => { localStorage.setItem(PASSWORD_RECOVERY_PENDING_KEY, '1'); handlePasswordRecoveryEntry(true); },
     syncAuthState, initializeRedirect, showMessage: showAuthMessage, trackEmailConfirmedLoginIfNeeded };
 }

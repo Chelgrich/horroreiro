@@ -346,7 +346,9 @@ assert.equal(initialDetail.current_user_rating.rating, 7);
 assert.deepEqual(detailRequests, ['movies', ['id', 'public-id'], ['movie_ratings.user_id', 'viewer'], ['movie_watchlist.user_id', 'viewer']]);
 
 const versionKey = 'horroreiro_app_build_version';
-function bootWithStoredVersion(savedBuildVersion, { denyRead = false, denyWrite = false, isFallback = false } = {}) {
+function bootWithStoredVersion(savedBuildVersion, {
+  denyRead = false, denyWrite = false, isFallback = false, initialPath = '/?page=2#anchor'
+} = {}) {
   const storage = { horroreiro_fixture: 'existing preference', 'sb-fixture-auth-token': 'synthetic-session' };
   if (savedBuildVersion) storage[versionKey] = savedBuildVersion;
   Object.defineProperties(storage, {
@@ -356,33 +358,47 @@ function bootWithStoredVersion(savedBuildVersion, { denyRead = false, denyWrite 
   });
   const replacements = [];
   const initializedUrls = [];
+  let authUiLoads = 0;
   const location = new URL('https://fixture.test/?page=2#anchor');
   location.replace = target => replacements.push(target);
   const session = new Map([['horroreiro_stylesheet_cache_v1', 'current styles'], ['horroreiro_catalog_dom_snapshot', 'old snapshot']]);
   const ctx = vm.createContext({
     appEnv: { isFallback }, APP_BUILD_VERSION: 'next-build', APP_VERSION_STORAGE_KEY: versionKey, localStorage: storage,
-    sessionStorage: session, console: { warn() {} }, window: { location },
-    loadProfileUtils() {}, loadAuthSessionController() {}, loadAuthUiController() {}, loadAccountHeaderController() {},
+    sessionStorage: session, console: { warn() {} }, window: { location }, URL, URLSearchParams,
+    initialAuthUrl: new URL(initialPath, location).href,
+    loadProfileUtils() {}, loadAuthSessionController() {}, loadAccountHeaderController() {},
+    loadAuthUiController() {
+      authUiLoads += 1;
+      return Promise.resolve({ initializeRedirect: url => initializedUrls.push(url) });
+    },
     bindWindowScrollIntentTracker() {}, bindCustomSelectGlobalEvents() {}, initCustomSelects() {},
-    initCurrentPageLinkGuard() {}, bindSharedUiEvents() {}, bindSecondaryPageSnapshotEvents() {},
-    getAuthUiController: () => ({ initializeRedirect: url => initializedUrls.push(url) })
+    initCurrentPageLinkGuard() {}, bindSharedUiEvents() {}, bindSecondaryPageSnapshotEvents() {}
   });
-  for (const name of ['rememberAppBuildVersion', 'initSharedApp']) {
+  for (const name of ['rememberAppBuildVersion', 'initSharedApp', 'needsAuthRedirectUi']) {
     const start = appSource.lastIndexOf('\n', appSource.indexOf(`function ${name}(`)) + 1;
     vm.runInContext(appSource.slice(start, appSource.indexOf('\n}', start) + 2), ctx);
   }
-  return { init: ctx.initSharedApp, storage, replacements, initializedUrls, session };
+  return { init: ctx.initSharedApp, storage, replacements, initializedUrls, session, get authUiLoads() { return authUiLoads; } };
 }
 const firstVisit = bootWithStoredVersion(null);
 assert.equal(await firstVisit.init(), true, 'A missing saved build initializes without navigating again');
 assert.equal(firstVisit.storage[versionKey], 'next-build');
 assert.equal(firstVisit.storage.horroreiro_fixture, 'existing preference');
 assert.deepEqual(firstVisit.replacements, []);
-assert.deepEqual(firstVisit.initializedUrls, ['https://fixture.test/?page=2#anchor']);
+assert.deepEqual(firstVisit.initializedUrls, []);
+assert.equal(firstVisit.authUiLoads, 0, 'Ordinary startup must not fetch auth UI');
 const upgrade = bootWithStoredVersion('previous-build');
 assert.equal(await upgrade.init(), true, 'A new build must continue startup in the current document');
 assert.deepEqual(upgrade.replacements, []);
-assert.deepEqual(upgrade.initializedUrls, ['https://fixture.test/?page=2#anchor']);
+assert.deepEqual(upgrade.initializedUrls, []);
+for (const initialPath of ['/?auth_action=password-recovery', '/?code=test', '/?token_hash=test&type=signup',
+  '/#access_token=test&refresh_token=test&type=recovery', '/#error_code=otp_expired']) {
+  const callback = bootWithStoredVersion(null, { initialPath });
+  assert.equal(await callback.init(), true);
+  assert.equal(callback.authUiLoads, 1);
+  assert.deepEqual(callback.initializedUrls, [new URL(initialPath, 'https://fixture.test').href],
+    'Use the captured callback URL even after the SDK changes the location');
+}
 assert.equal(upgrade.storage[versionKey], 'next-build');
 assert.equal(upgrade.storage.horroreiro_fixture, 'existing preference');
 assert.equal(upgrade.session.get('horroreiro_stylesheet_cache_v1'), 'current styles');

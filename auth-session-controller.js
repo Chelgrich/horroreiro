@@ -151,5 +151,13 @@ export function createAuthSessionController(context) {
     }
   }
 
-  return { restoreSession, bindSharedAuthStateListener, captureSession, captureAuthSession };
+  async function signOut() {
+    const { error } = await withAuthRequestTimeout(
+      supabaseClient.auth.signOut(),
+      'Не удалось выйти. Проверь соединение и попробуй снова.'
+    );
+    if (error) throw error;
+  }
+
+  return { restoreSession, bindSharedAuthStateListener, captureSession, captureAuthSession, signOut };
 }

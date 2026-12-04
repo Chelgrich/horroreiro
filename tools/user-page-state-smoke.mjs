@@ -58,7 +58,7 @@ const context = {
   getCurrentUserProfileFollowStatus: () => followStatus,
   fetchProfileFollowing: options => { followChecks.push(options); return followCheck; },
   setProfileFollowing: async options => { writes.push(options); await pendingWrite; if (writeError) throw writeError; return true; },
-  openAuthModal() {}, showAuthMessage() {}, showAppMessage: (...args) => messages.push(args)
+  openAuthModal() {}, showAppMessage: (...args) => messages.push(args)
 };
 function followEvent() {
   return { preventDefault() {}, target: { closest: selector => selector.includes('follow-profile-id') ? { dataset: { userPageFollowProfileId: 'other' } } : null } };
