@@ -7793,8 +7793,8 @@ async function loadAccountHeaderController() {
         ? Math.max(0, lastCheck + NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS - Date.now())
         : NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS;
     },
-    refreshUnread: () => {
-      void notificationsPageController?.refreshNotificationsPage();
+    refreshUnread: ({ scheduled = false } = {}) => {
+      void notificationsPageController?.refreshNotificationsPage({ scheduled });
       return refreshNotificationsUnreadCount();
     },
     restoreCurrentPageLink, isSameCurrentPageUrl, disableCurrentPageLink,
@@ -16872,12 +16872,12 @@ function publishNotificationsUnreadSnapshot(userId, count, checkedAt, updatedAt)
   notificationsUnreadChannel?.postMessage(snapshot);
 }
 
-function withNotificationsUnreadLock(userId, task) {
+function withNotificationBrowserLock(resource, userId, task) {
   const locks = globalThis.navigator?.locks;
   if (!locks) return Promise.resolve().then(() => task(false));
 
   let acquired = false;
-  return locks.request(`${NOTIFICATIONS_UNREAD_SNAPSHOT_KEY}:${userId}`, () => {
+  return locks.request(`${resource}:${userId}`, () => {
     acquired = true;
     return task(true);
   }).catch(error => {
@@ -16905,7 +16905,7 @@ function applyNotificationsUnreadChange(change) {
 }
 
 function commitNotificationsUnreadChange(userId, write, { all = false } = {}) {
-  return withNotificationsUnreadLock(userId, async coordinated => {
+  return withNotificationBrowserLock(NOTIFICATIONS_UNREAD_SNAPSHOT_KEY, userId, async coordinated => {
     if (currentUser?.id !== userId || !shouldUseAuthenticatedUi()) return { data: [], error: null };
     const result = await write();
     if (result.error || (!all && !result.data?.length) ||
@@ -16957,7 +16957,7 @@ async function refreshNotificationsUnreadCount({ force = false } = {}) {
   const isCurrent = () => notificationsUnreadRefreshPromise === request &&
     String(currentUser?.id) === currentUserId && shouldUseAuthenticatedUi();
 
-  const request = withNotificationsUnreadLock(currentUserId, async coordinated => {
+  const request = withNotificationBrowserLock(NOTIFICATIONS_UNREAD_SNAPSHOT_KEY, currentUserId, async coordinated => {
     if (!isCurrent()) return 0;
     const stored = coordinated ? readNotificationsUnreadSnapshot(currentUserId) : null;
     if (!force && stored && stored.updatedAt >= notificationsUnreadUpdatedAt &&
@@ -17038,7 +17038,8 @@ function getNotificationsPageControllerContext() {
       areNotificationsUnavailable = Boolean(value);
     },
     refreshNotificationsUnreadCount,
-    commitNotificationsUnreadChange
+    commitNotificationsUnreadChange,
+    withNotificationBrowserLock
   };
 }
 

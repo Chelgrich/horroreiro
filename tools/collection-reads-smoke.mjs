@@ -446,6 +446,12 @@ assert.ok(requests.every(request => request.idCount === undefined || request.idC
 
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
+const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+const notificationStorage = new Map();
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: { getItem: key => notificationStorage.get(key) ?? null, setItem: (key, value) => notificationStorage.set(key, value) }
+});
 globalThis.document = { addEventListener() {} };
 globalThis.window = { matchMedia: () => ({ matches: false }) };
 try {
@@ -527,35 +533,69 @@ try {
   assert.equal(page.innerHTML, feedHtml, 'Completing preferences must preserve the rendered feed');
 
   const warmReads = [];
-  const warmPage = {
-    innerHTML: '<existing-notification-cards>',
-    querySelector: selector => selector === '.notifications-page-list' ? {} : null,
-    querySelectorAll: () => []
-  };
-  const warm = createNotificationsPageController({
-    notificationsPage: warmPage,
-    getCurrentUser: () => viewer, shouldUseAuthenticatedUi: () => true,
-    hasWarmStartedPageDom: () => true,
-    readWarmStartState: () => ({ filter: 'replies', visibleLimit: 48, index: [], items: [] }),
-    async restoreSession({ onViewerRestored }) { onViewerRestored(viewer); },
-    bindSharedAuthStateListener() {}, bindUserPageRailControls() {},
-    supabaseClient: {
-      rpc: () => assert.fail('A warm notification view must reuse its hydrated cards'),
-      from(table) {
-        warmReads.push(table);
-        const query = { select: () => query, eq: () => query, order: () => query,
-          limit: async () => ({ data: [] }), maybeSingle: async () => ({ data: {} }) };
-        return query;
+  let indexLock = Promise.resolve();
+  function warmNotificationTab(filter) {
+    const warmPage = {
+      innerHTML: '<existing-notification-cards>',
+      querySelector: selector => selector === '.notifications-page-list' ? {} : null,
+      querySelectorAll: () => []
+    };
+    const controller = createNotificationsPageController({
+      notificationsPage: warmPage,
+      getCurrentUser: () => viewer, shouldUseAuthenticatedUi: () => true,
+      hasWarmStartedPageDom: () => true,
+      readWarmStartState: () => ({ filter, visibleLimit: 48, index: [], items: [] }),
+      async restoreSession({ onViewerRestored }) { onViewerRestored(viewer); },
+      bindSharedAuthStateListener() {}, bindUserPageRailControls() {},
+      withNotificationBrowserLock(resource, userId, task) {
+        assert.equal(resource, 'horroreiro_notification_index_v1');
+        assert.equal(userId, viewer.id);
+        const request = indexLock.then(() => task(true));
+        indexLock = request.catch(() => {});
+        return request;
+      },
+      supabaseClient: {
+        rpc: () => assert.fail('A warm notification view must reuse its hydrated cards'),
+        from(table) {
+          warmReads.push(table);
+          const query = { select: () => query, eq: () => query, order: () => query,
+            limit: async () => ({ data: [] }), maybeSingle: async () => ({ data: {} }) };
+          return query;
+        }
       }
-    }
-  });
-  await warm.initNotificationsPage();
-  assert.deepEqual(warmReads, ['notification_preferences', 'notification_deliveries']);
-  assert.equal(warmPage.innerHTML, '<existing-notification-cards>');
-  assert.equal(warm.getWarmStartState().filter, 'replies');
-  assert.equal(warm.getWarmStartState().visibleLimit, 48);
+    });
+    return { controller, warmPage };
+  }
+  const replies = warmNotificationTab('replies');
+  const following = warmNotificationTab('following');
+  await Promise.all([replies.controller.initNotificationsPage(), following.controller.initNotificationsPage()]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(warmReads, ['notification_preferences', 'notification_preferences', 'notification_deliveries']);
+  assert.equal(replies.warmPage.innerHTML, '<existing-notification-cards>');
+  assert.equal(replies.controller.getWarmStartState().filter, 'replies');
+  assert.equal(following.controller.getWarmStartState().filter, 'following');
+  assert.equal(replies.controller.getWarmStartState().visibleLimit, 48);
+
+  const indexKey = 'horroreiro_notification_index_v1';
+  const snapshot = JSON.parse(notificationStorage.get(indexKey));
+  snapshot.fetchedAt -= 2000;
+  notificationStorage.set(indexKey, JSON.stringify(snapshot));
+  await following.controller.refreshNotificationsPage({ scheduled: true });
+  assert.equal(warmReads.length, 3, 'A delayed poll reuses the same cycle response');
+  await replies.controller.refreshNotificationsPage();
+  assert.equal(warmReads.length, 4, 'A return to the feed bypasses a response from before the return');
+  notificationStorage.set(`${indexKey}_revision`, 'read action');
+  await Promise.all([replies.controller.refreshNotificationsPage({ scheduled: true }),
+    following.controller.refreshNotificationsPage({ scheduled: true })]);
+  assert.equal(warmReads.length, 5, 'Both tabs share one new read after an invalidation');
+  const replacement = JSON.parse(notificationStorage.get(indexKey));
+  notificationStorage.set(indexKey, JSON.stringify({ ...replacement, userId: 'another-viewer' }));
+  await replies.controller.refreshNotificationsPage({ scheduled: true });
+  assert.equal(warmReads.length, 6, 'The same browser never reuses a different viewer’s index');
 } finally {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;
+  if (originalLocalStorage) Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
+  else delete globalThis.localStorage;
 }
 console.log('Collection reads smoke passed: catalog and import paging, bounded profile previews, notifications startup, failure and session isolation.');

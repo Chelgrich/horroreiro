@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Share notification index checks across tabs
+
+- Concurrent feed checks for the same viewer reuse one response containing delivery metadata. Each tab applies its own filters and loads the missing cards for its visible window. Read or clear actions invalidate the shared index. Returning from a movie still checks for a current response.
+
 ## 2026-12-04 — Share unread notification polling across tabs
 
 - Tabs for the same viewer reuse the latest unread count until its check expires. A browser lock coordinates the next request and is released after each operation, so any visible tab can continue polling. Read actions update the shared count after the existing write, and a delayed poll cannot reintroduce a count from before that write.

@@ -2,6 +2,10 @@ const NOTIFICATIONS_HISTORY_LIMIT = 80;
 const NOTIFICATIONS_PAGE_SIZE = 24;
 const NOTIFICATION_DELIVERY_SELECT = 'event_id, read_at, created_at';
 const NOTIFICATION_INDEX_SELECT = 'notification_events (type, created_at)';
+const NOTIFICATION_INDEX_STORAGE_KEY = 'horroreiro_notification_index_v1';
+const NOTIFICATION_INDEX_REVISION_KEY = `${NOTIFICATION_INDEX_STORAGE_KEY}_revision`;
+// The timer callbacks for the same minute can arrive a few seconds apart.
+const NOTIFICATION_INDEX_POLL_REUSE_MS = 5000;
 const NOTIFICATION_READ_DWELL_MS = 1300;
 const NOTIFICATION_READ_VISIBILITY_RATIO = 0.7;
 const NOTIFICATION_CONTEXT_SNIPPET_LABELS = {
@@ -67,7 +71,8 @@ export function createNotificationsPageController(context = {}) {
     isNotificationsUnavailableError,
     setNotificationsUnavailable,
     refreshNotificationsUnreadCount,
-    commitNotificationsUnreadChange
+    commitNotificationsUnreadChange,
+    withNotificationBrowserLock
   } = context;
 
   let notificationsPageItems = [];
@@ -97,6 +102,7 @@ export function createNotificationsPageController(context = {}) {
     const preserveWarmDom = !didSyncViewer && hasWarmStartedPageDom();
     didSyncViewer = true;
     if ((viewer?.id ?? null) === (userId ?? null)) return;
+    if (viewer) invalidateSharedNotificationIndex(viewer.id);
     viewer = userId ? { id: userId } : null;
     pageRequest = null;
     hasLoadedFeed = false;
@@ -211,17 +217,66 @@ export function createNotificationsPageController(context = {}) {
     };
   }
 
-  async function fetchNotificationIndex(actor) {
-    const { data, error } = await supabaseClient
-      .from('notification_deliveries')
-      .select(`${NOTIFICATION_DELIVERY_SELECT}, ${NOTIFICATION_INDEX_SELECT}`)
-      .eq('recipient_id', actor.id)
-      .order('created_at', { ascending: false })
-      .order('event_id', { ascending: true })
-      .limit(NOTIFICATIONS_HISTORY_LIMIT);
-    if (error) throw error;
+  function readSharedNotificationIndex() {
+    try {
+      return {
+        snapshot: JSON.parse(localStorage.getItem(NOTIFICATION_INDEX_STORAGE_KEY)),
+        revision: localStorage.getItem(NOTIFICATION_INDEX_REVISION_KEY)
+      };
+    } catch {
+      return null;
+    }
+  }
 
-    return (data || []).map(normalizeNotificationRow).filter(Boolean);
+  function writeSharedNotificationIndex(snapshot) {
+    try {
+      localStorage.setItem(NOTIFICATION_INDEX_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {
+      // The response can still be used by the requesting tab.
+    }
+  }
+
+  function invalidateSharedNotificationIndex(userId) {
+    try {
+      localStorage.setItem(NOTIFICATION_INDEX_REVISION_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
+      if (readSharedNotificationIndex()?.snapshot?.userId === userId) {
+        localStorage.removeItem(NOTIFICATION_INDEX_STORAGE_KEY);
+      }
+    } catch {
+      // The local feed still applies the mutation directly.
+    }
+  }
+
+  async function fetchNotificationIndex(actor, scheduled) {
+    const acceptAfter = Date.now() - (scheduled ? NOTIFICATION_INDEX_POLL_REUSE_MS : 0);
+    const rows = await withNotificationBrowserLock(NOTIFICATION_INDEX_STORAGE_KEY, actor.id, async coordinated => {
+      if (viewer !== actor) return null;
+      const record = coordinated ? readSharedNotificationIndex() : null;
+      const snapshot = record?.snapshot;
+      if (snapshot?.userId === actor.id && snapshot.revision === record.revision && Array.isArray(snapshot.rows) &&
+          snapshot.rows.length <= NOTIFICATIONS_HISTORY_LIMIT &&
+          Number.isFinite(snapshot.fetchedAt) && snapshot.fetchedAt >= acceptAfter && snapshot.fetchedAt <= Date.now()) {
+        return snapshot.rows;
+      }
+
+      const { data, error } = await supabaseClient
+        .from('notification_deliveries')
+        .select(`${NOTIFICATION_DELIVERY_SELECT}, ${NOTIFICATION_INDEX_SELECT}`)
+        .eq('recipient_id', actor.id)
+        .order('created_at', { ascending: false })
+        .order('event_id', { ascending: true })
+        .limit(NOTIFICATIONS_HISTORY_LIMIT);
+      if (error) throw error;
+      if (viewer !== actor) return null;
+      if (record) {
+        if (readSharedNotificationIndex()?.revision !== record.revision) return null;
+        writeSharedNotificationIndex({
+          userId: actor.id, revision: record.revision, fetchedAt: Date.now(), rows: data || []
+        });
+      }
+      return data || [];
+    });
+    return rows?.map(normalizeNotificationRow).filter(Boolean);
   }
 
   function readNotificationItems({ rows, movies, reviews, comments }) {
@@ -1192,7 +1247,7 @@ export function createNotificationsPageController(context = {}) {
     pendingReads.add(normalizedEventId);
     try {
       const readAt = new Date().toISOString();
-      const { error } = await commitNotificationsUnreadChange(actor.id, () => supabaseClient
+      const { data, error } = await commitNotificationsUnreadChange(actor.id, () => supabaseClient
         .from('notification_deliveries')
         .update({ read_at: readAt })
         .eq('recipient_id', actor.id)
@@ -1204,6 +1259,7 @@ export function createNotificationsPageController(context = {}) {
         if (isNotificationsUnavailableError(error)) setNotificationsUnavailable(true);
         throw error;
       }
+      if (data?.length) invalidateSharedNotificationIndex(actor.id);
       feedVersion += 1;
       const currentItem = getNotificationItemByEventId(normalizedEventId);
       if (!currentItem || currentItem.readAt) return;
@@ -1258,6 +1314,7 @@ export function createNotificationsPageController(context = {}) {
         throw error;
       }
 
+      invalidateSharedNotificationIndex(actor.id);
       feedVersion += 1;
       updateNotificationWindow(notificationsPageIndex.map(item => ({
         ...item,
@@ -1308,6 +1365,7 @@ export function createNotificationsPageController(context = {}) {
         }
 
         clearNotificationReadDwellTimers();
+        invalidateSharedNotificationIndex(actor.id);
         feedVersion += 1;
         updateNotificationWindow([]);
         visibleLimit = NOTIFICATIONS_PAGE_SIZE;
@@ -1582,12 +1640,13 @@ export function createNotificationsPageController(context = {}) {
     return request.ready;
   }
 
-  function refreshNotificationsPage({ waitForProfile } = {}) {
+  function refreshNotificationsPage({ waitForProfile, scheduled = false } = {}) {
     if (!viewer || pageRequest || isNotificationsPageMarkingAllRead || isNotificationsPageClearingAll) return;
     if (!hasLoadedFeed) return loadNotificationsPage();
     return runFeedRequest(async (actor, isCurrent) => {
-      const index = sortNotificationItems(await fetchNotificationIndex(actor));
-      if (!isCurrent()) return;
+      const rows = await fetchNotificationIndex(actor, scheduled);
+      if (!rows || !isCurrent()) return;
+      const index = sortNotificationItems(rows);
       const previous = notificationsPageItems;
       const currentFilter = notificationsPageFilter;
       const currentLimit = visibleLimit;

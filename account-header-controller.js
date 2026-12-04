@@ -37,7 +37,7 @@ export function createAccountHeaderController({
       unreadTimer ??= setTimeout(async () => {
         unreadTimer = null;
         try {
-          if (canRefreshUnread()) await refreshUnread();
+          if (canRefreshUnread()) await refreshUnread({ scheduled: true });
         } finally {
           syncUnreadTimer();
         }

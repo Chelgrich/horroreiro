@@ -94,7 +94,7 @@ assert.equal(button.image.getAttribute('src'), 'https://fixture.test/a.jpg');
 assert.equal(get('notificationsMenuBadge').textContent, '99+');
 assert.equal(timers.size, 1);
 await timers.values().next().value();
-assert.deepEqual(refreshes, [undefined]);
+assert.deepEqual(refreshes, [{ scheduled: true }]);
 controller.syncBadge(103);
 assert.equal(get('authNotificationBadge').title.endsWith('103'), true);
 document.visibilityState = 'hidden';
@@ -103,7 +103,7 @@ assert.equal(timers.size, 0, 'Hidden tabs do not poll');
 document.visibilityState = 'visible';
 document.events.visibilitychange();
 assert.equal(timers.size, 1);
-assert.deepEqual(refreshes, [undefined, undefined]);
+assert.deepEqual(refreshes, [{ scheduled: true }, undefined]);
 assert.equal(profile.getAttribute('aria-current'), 'page');
 assert(!adminLink.hidden);
 button.events.click();
@@ -144,7 +144,7 @@ const bindings = [
   'setCurrentSessionUser', 'resetNotificationsUnreadCount', 'refreshNotificationsUnreadCount',
   'applyNotificationsUnreadChange', 'commitNotificationsUnreadChange', 'validNotificationsUnreadSnapshot',
   'readNotificationsUnreadSnapshot', 'applyNotificationsUnreadSnapshot', 'publishNotificationsUnreadSnapshot',
-  'withNotificationsUnreadLock'
+  'withNotificationBrowserLock'
 ]
   .map(name => source.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`))[0]).join('\n');
 const pending = [];
