@@ -10786,8 +10786,7 @@ async function readCatalogPageRpc(page) {
   try {
     const { data, error } = await getPublicCatalogClient().rpc('get_catalog_page', { p_page: page }, { get: true })
       .retry(false).abortSignal(controller.signal);
-    return !controller.signal.aborted && !error && data?.movie_index && Array.isArray(data.movies) &&
-      Number.isInteger(data.total) && Number.isInteger(data.page) ? data : null;
+    return !controller.signal.aborted && !error ? data : null;
   } catch {
     return null;
   } finally {
@@ -10795,9 +10794,10 @@ async function readCatalogPageRpc(page) {
   }
 }
 
-async function readCatalogPage(page) {
-  const snapshot = await readCatalogPageRpc(page);
-  if (snapshot) return snapshot;
+async function readCatalogPage(page, firstPageRequest = null) {
+  const snapshot = await (firstPageRequest ?? readCatalogPageRpc(page));
+  if (snapshot?.movie_index && Array.isArray(snapshot.movies) &&
+      Number.isInteger(snapshot.total) && Number.isInteger(snapshot.page)) return snapshot;
 
   const readRange = page => {
     const start = (page - 1) * CATALOG_PAGE_SIZE;
@@ -11586,7 +11586,7 @@ async function readCatalogLoadData({
   };
 }
 
-async function readCatalogWindowData(page, { catalogRevisionsRequest = null, useSharedCatalogData = false } = {}) {
+async function readCatalogWindowData(page, { catalogRevisionsRequest = null, useSharedCatalogData = false, firstPageRequest = null } = {}) {
   const sharedData = useSharedCatalogData ? Promise.all([
     catalogReturnCacheTools.readSharedCatalogLinks(),
     catalogReturnCacheTools.readSharedCatalogSummary('ratings'),
@@ -11596,7 +11596,7 @@ async function readCatalogWindowData(page, { catalogRevisionsRequest = null, use
   const revisions = await catalogRevisionsRequest;
   const reuseWindow = catalogRevisionsRequest && savedRevision && catalogMovieWindow?.page === page &&
     (!revisions || revisions.movie_index === savedRevision);
-  const windowSnapshot = reuseWindow ? null : await readCatalogPage(page);
+  const windowSnapshot = reuseWindow ? null : await readCatalogPage(page, firstPageRequest);
   const [sharedLinks, sharedRatings, sharedReviews] = await sharedData;
   return { windowSnapshot, sharedLinks, sharedRatings, sharedReviews, revisions: windowSnapshot?.movie_index ? windowSnapshot : revisions };
 }
@@ -15875,7 +15875,48 @@ function canUseHydratedCatalogWithoutReload(hydrationState, hydratedSnapshot) {
   return (hydratedSnapshot.userId || null) === (currentUser?.id || null);
 }
 
-async function initCatalogPage({ onShellReady = null } = {}) {
+async function prepareCatalogStartup(catalogFirstPageRequest) {
+  await Promise.all([loadCatalogUrlStateTools(), loadCatalogPresetTools(), loadCatalogReturnCacheTools()]);
+  const routePresetKey = getCatalogRoutePresetKey();
+  const initialCatalogUrlState = readCatalogUrlState();
+  const hasFastReturnHint = consumeCatalogFastReturnPending();
+  const shouldRestoreCatalogScrollFromSnapshot = hasFastReturnHint && hasSavedCatalogReturnPosition();
+  const shouldSkipSnapshotForProfileActivity = Boolean(
+    initialCatalogUrlState?.profileHandle &&
+    initialCatalogUrlState?.profileActivity
+  );
+  let hydratedSnapshot = shouldSkipSnapshotForProfileActivity ? null : readCatalogSessionSnapshot();
+  let initialCatalogState = initialCatalogUrlState;
+  if (!initialCatalogState) {
+    try {
+      initialCatalogState = readStoredCatalogState();
+    } catch (error) {
+      console.warn('Ошибка чтения сохранённого состояния каталога для первичной загрузки:', error);
+    }
+  }
+  const earlyDom = window.__HORROREIRO_CATALOG_WARM_START__ && readCatalogDomSnapshot();
+  const windowPage = routePresetKey ? null : getUnfilteredCatalogPage(initialCatalogState);
+  if (hydratedSnapshot?.movieWindow && hydratedSnapshot.movieWindow.page !== windowPage) hydratedSnapshot = null;
+  const catalogRevisionsRequest = hydratedSnapshot?.movieIndexRevision ? readCatalogRevisions(hydratedSnapshot.movieIndexRevision) : null;
+  const allowSharedCatalogCache = performance.getEntriesByType('navigation')[0]?.type !== 'reload';
+  // Read only public data until the viewer and poster preference are known.
+  const catalogLoadDataRequest = !hydratedSnapshot && !earlyDom ? (windowPage
+    ? readCatalogWindowData(windowPage, {
+      useSharedCatalogData: allowSharedCatalogCache,
+      firstPageRequest: windowPage === 1 ? catalogFirstPageRequest : null
+    })
+    : readCatalogLoadData({ useSharedCatalogData: allowSharedCatalogCache })).catch(error => {
+    console.warn('Ошибка предварительной загрузки каталога:', error);
+    return null;
+  }) : null;
+
+  return {
+    routePresetKey, shouldRestoreCatalogScrollFromSnapshot, shouldSkipSnapshotForProfileActivity, hydratedSnapshot,
+    earlyDom, windowPage, catalogRevisionsRequest, allowSharedCatalogCache, catalogLoadDataRequest, initialCatalogState
+  };
+}
+
+async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = null } = {}) {
   const startupScrollIntentBaseline = getWarmStartScrollIntentBaseline();
   let didSignalShellReady = false;
   const signalCatalogShellReady = () => {
@@ -15893,26 +15934,17 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   };
 
   initCatalogViewToggleButton();
-  const catalogCardControllerReady = loadCatalogCardController();
-  const catalogRenderControllerReady = loadCatalogRenderController();
-  const catalogFilterToolsReady = loadCatalogFilterTools();
-  const paginationToolsReady = loadCatalogPaginationTools();
-  const catalogUrlStateToolsReady = loadCatalogUrlStateTools();
-  const catalogPresetToolsReady = loadCatalogPresetTools();
-  const catalogReturnCacheToolsReady = loadCatalogReturnCacheTools();
-  const catalogSessionSnapshotReady = catalogReturnCacheToolsReady.then(() => readCatalogSessionSnapshot());
-  await Promise.all([
-    catalogCardControllerReady,
-    catalogRenderControllerReady,
-    catalogFilterToolsReady,
+  const [startup] = await Promise.all([
+    prepareCatalogStartup(catalogFirstPageRequest),
+    loadCatalogCardController(),
+    loadCatalogRenderController(),
+    loadCatalogFilterTools(),
     loadMovieSearchTools(),
-    paginationToolsReady,
-    catalogUrlStateToolsReady,
-    catalogPresetToolsReady,
-    catalogReturnCacheToolsReady
+    loadCatalogPaginationTools()
   ]);
+  const { routePresetKey, shouldRestoreCatalogScrollFromSnapshot, shouldSkipSnapshotForProfileActivity, hydratedSnapshot,
+    earlyDom, windowPage, catalogRevisionsRequest, allowSharedCatalogCache, catalogLoadDataRequest, initialCatalogState } = startup;
 
-  const routePresetKey = getCatalogRoutePresetKey();
   let resolveCatalogViewer;
   const catalogViewerReady = new Promise(resolve => { resolveCatalogViewer = resolve; });
   const restoreSessionPromise = restoreSession({
@@ -15923,34 +15955,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
       resolveCatalogViewer(user);
     }
   });
-  const initialCatalogUrlState = readCatalogUrlState();
-  const hasFastReturnHint = consumeCatalogFastReturnPending();
-  const shouldRestoreCatalogScrollFromSnapshot = hasFastReturnHint && hasSavedCatalogReturnPosition();
-  const shouldSkipSnapshotForProfileActivity = Boolean(
-    initialCatalogUrlState?.profileHandle &&
-    initialCatalogUrlState?.profileActivity
-  );
-  let hydratedSnapshot = shouldSkipSnapshotForProfileActivity ? null : await catalogSessionSnapshotReady;
-  let initialCatalogState = initialCatalogUrlState;
-  if (!initialCatalogState) {
-    try {
-      initialCatalogState = readStoredCatalogState();
-    } catch (error) {
-      console.warn('Ошибка чтения сохранённого состояния каталога для первичной загрузки:', error);
-    }
-  }
-  const earlyDom = window.__HORROREIRO_CATALOG_WARM_START__ && readCatalogDomSnapshot();
-  const windowPage = routePresetKey ? null : getUnfilteredCatalogPage(initialCatalogState);
-  if (hydratedSnapshot?.movieWindow && hydratedSnapshot.movieWindow.page !== windowPage) hydratedSnapshot = null;
-  const catalogRevisionsRequest = hydratedSnapshot?.movieIndexRevision ? readCatalogRevisions(hydratedSnapshot.movieIndexRevision) : null;
-  const allowSharedCatalogCache = performance.getEntriesByType('navigation')[0]?.type !== 'reload';
-  // Read only public data until the viewer and poster preference are known.
-  const catalogLoadDataRequest = !hydratedSnapshot && !earlyDom ? (windowPage
-    ? readCatalogWindowData(windowPage, { useSharedCatalogData: allowSharedCatalogCache })
-    : readCatalogLoadData({ useSharedCatalogData: allowSharedCatalogCache })).catch(error => {
-    console.warn('Ошибка предварительной загрузки каталога:', error);
-    return null;
-  }) : null;
 
   catalogLinksDeferredDuringRestore = Boolean(hydratedSnapshot);
   const preAuthUserId = currentUser?.id || null;

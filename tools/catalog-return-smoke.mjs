@@ -358,6 +358,15 @@ await initialLoadSandbox.reloadCatalogData({
 assert.equal(firstPageReads, combinedReadsBeforePrefetch + 1, 'An unchanged same-tab window should not be read again');
 assert.equal(initialLoadSandbox.allMovies, firstPage);
 
+const rpcReadsBeforeLoaderPrefetch = firstPageReads;
+const loaderPrefetch = await initialLoadSandbox.readCatalogWindowData(1, { firstPageRequest: Promise.resolve(firstPageResponse) });
+assert.equal(loaderPrefetch.windowSnapshot.movies, firstPage);
+assert.equal(firstPageReads, rpcReadsBeforeLoaderPrefetch, 'A response from the script loader replaces the later RPC');
+const failedLoaderPrefetch = await initialLoadSandbox.readCatalogWindowData(1, { firstPageRequest: Promise.resolve(null) });
+assert.equal(failedLoaderPrefetch.windowSnapshot.total, 686);
+assert.equal(firstPageReads, rpcReadsBeforeLoaderPrefetch, 'A failed early RPC goes straight to the bounded fallback');
+assert.deepEqual(coldFallbackRanges.splice(0), [[0, 39]]);
+
 shouldTimeOutFirstPage = true;
 const coldFallbackRequest = initialLoadSandbox.readCatalogWindowData(1);
 assert.equal((await coldFallbackRequest).windowSnapshot.total, 686);

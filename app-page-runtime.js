@@ -60,7 +60,7 @@
     return String(document.body?.dataset?.appPage || '').trim();
   }
 
-  async function run(app, { onShellReady = null } = {}) {
+  async function run(app, { onShellReady = null, catalogFirstPageRequest = null } = {}) {
     if (!app || typeof app.initSharedApp !== 'function') {
       throw new Error('Horroreiro app runtime is unavailable.');
     }
@@ -89,7 +89,8 @@
     };
 
     const pageRunResult = pageModule.run(app, {
-      onShellReady: signalShellReady
+      onShellReady: signalShellReady,
+      catalogFirstPageRequest
     });
 
     if (!pageModule.defersShellReady) {

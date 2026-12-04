@@ -91,6 +91,7 @@ Page HTML is static shell plus shared scripts:
 - `app-script-loader.js`
   - waits for `window.__ENV_READY__`;
   - reuses the parser-discovered script preloads emitted by `addAppBuildHint` with the HTML build hint. Missing or superseded execution URLs are preloaded by the loader;
+  - starts the anonymous first-page RPC on a hosted default catalog without a same-tab snapshot and passes its promise to the runtime before loading interface scripts;
   - loads `shared-layout.js`;
   - mounts shared header, auth modal, display-name modal, footer;
   - loads `custom-select.js` upfront only for the catalog page;
@@ -360,7 +361,7 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
+The recorded performance priorities are complete.
 
 Completed performance priorities:
 
@@ -376,6 +377,7 @@ Completed performance priorities:
 10. Completed. Use the same viewer's saved poster preference during catalog startup and reconcile it after the profile loads.
 11. Completed. Load ordinary catalog pages in 40-row windows with an exact total and read the complete index on demand.
 12. Completed. Include the selected Russian poster URL in catalog rows and reuse it during preference changes.
+13. Completed. Start first-page data before interface scripts and plan other catalog reads independently of rendering modules.
 
 Earlier optimization work:
 

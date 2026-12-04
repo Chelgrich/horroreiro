@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Start catalog data before interface scripts
+
+- The loader starts the anonymous first-page RPC for a hosted default catalog before loading the interface scripts. The runtime consumes that response once. A failed early read goes straight to the bounded fallback. Catalog URLs, saved filters and same-tab snapshots follow their existing startup selection, with data planning independent of card, search and filter rendering modules.
+
 ## 2026-12-04 — Include the Russian poster URL in catalog cards
 
 - The bounded page RPC and complete catalog projection return the first additional poster URL or `null`. The catalog can choose the image immediately from the viewer's preference. Its complete rows need no gallery request on startup, pagination, filtering or preference changes. Rows without the new projection still use the existing gallery fallback. The shared index cache has a new version, and detail pages still load their full galleries.

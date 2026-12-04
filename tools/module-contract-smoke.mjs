@@ -223,15 +223,27 @@ for (const [htmlPreloads, expectedNewPreloads] of [
 ]) {
   const preloads = [];
   const scripts = [];
+  const startupEvents = [];
+  let runtimeOptions;
   let releaseEnv;
   const envReady = new Promise(resolve => { releaseEnv = resolve; });
   vm.runInNewContext(loader, {
     window: {
       __ENV_READY__: envReady,
-      __APP_ENV__: { APP_BUILD_VERSION: 'confirmed-build' },
+      __APP_ENV__: { APP_BUILD_VERSION: 'confirmed-build', SUPABASE_ANON_KEY: 'public-fixture-key' },
       location: new URL('https://fixture.test/'),
       addEventListener() {},
-      SharedLayout: Object.fromEntries(layoutMethods.map(name => [name, () => {}]))
+      SharedLayout: Object.fromEntries(layoutMethods.map(name => [name, () => {}])),
+      HorroreiroPageRuntime: { run(_app, options) { runtimeOptions = options; } }
+    },
+    localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null },
+    AbortController, setTimeout, clearTimeout,
+    fetch(url, { credentials, headers }) {
+      assert.equal(url, '/supabase/rest/v1/rpc/get_catalog_page?p_page=1');
+      assert.equal(credentials, 'omit');
+      assert.equal(headers.apikey, 'public-fixture-key');
+      startupEvents.push('catalog-data');
+      return Promise.resolve({ ok: true, json: async () => ({ page: 1 }) });
     },
     document: {
       createElement: tag => ({ tag }),
@@ -239,13 +251,17 @@ for (const [htmlPreloads, expectedNewPreloads] of [
         querySelectorAll: () => htmlPreloads.map(href => ({ getAttribute: () => href })),
         appendChild: link => preloads.push(link)
       },
-      body: { dataset: { appPage: 'catalog' }, appendChild: script => scripts.push(script) }
+      body: { dataset: { appPage: 'catalog' }, appendChild(script) {
+        scripts.push(script);
+        startupEvents.push('script');
+      } }
     }
   });
   await advanceLoader();
   assert.equal(scripts.length, 0, 'Execution waits for env and styles even when HTML starts downloading');
   releaseEnv();
   await advanceLoader();
+  assert.equal(startupEvents[0], 'catalog-data', 'The public page request starts before interface scripts');
   assert.deepEqual(preloads.map(link => [link.rel, link.as, link.href]),
     expectedNewPreloads.map(href => ['preload', 'script', href]));
   scripts.find(script => script.src.endsWith('file=shared-layout.js')).onload();
@@ -258,7 +274,26 @@ for (const [htmlPreloads, expectedNewPreloads] of [
   scripts.at(-1).onload();
   await advanceLoader();
   assert.equal(scripts.at(-1).src, appScriptUrl, 'App executes using its preload URL after the SDK');
+  scripts.at(-1).onload();
+  await advanceLoader();
+  assert.equal((await runtimeOptions.catalogFirstPageRequest).page, 1);
+  assert.equal(startupEvents.filter(event => event === 'catalog-data').length, 1);
 }
+
+const eligibility = vm.createContext({ needsCustomSelect: true, window: { location: new URL('https://fixture.test/') },
+  localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null } });
+const eligibilityStart = loader.indexOf('  function canPrefetchCatalogFirstPage(');
+const eligibilityEnd = loader.indexOf('\n  function ', eligibilityStart + 1);
+vm.runInContext(loader.slice(eligibilityStart, eligibilityEnd), eligibility);
+assert.equal(eligibility.canPrefetchCatalogFirstPage(), true);
+eligibility.window.location = new URL('https://fixture.test/?page=2');
+assert.equal(eligibility.canPrefetchCatalogFirstPage(), false);
+eligibility.window.location = new URL('https://fixture.test/');
+eligibility.localStorage.getItem = () => '{"withReviews":true}';
+assert.equal(eligibility.canPrefetchCatalogFirstPage(), false);
+eligibility.localStorage.getItem = () => null;
+eligibility.sessionStorage.getItem = () => '{"version":9}';
+assert.equal(eligibility.canPrefetchCatalogFirstPage(), false);
 
 const appSource = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const detailRequests = [];

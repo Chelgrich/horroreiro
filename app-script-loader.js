@@ -4,6 +4,38 @@
   const needsCustomSelect = page === 'catalog';
   const supabaseSdk = 'assets/vendor/supabase-2.119.0.js';
   let isAppStarted = false;
+  let catalogFirstPageRequest = null;
+
+  function canPrefetchCatalogFirstPage() {
+    const { protocol, hostname, search, hash } = window.location;
+    if (!needsCustomSelect || protocol === 'file:' || hostname === 'localhost' || hostname === '127.0.0.1' ||
+        search || hash || window.__HORROREIRO_CATALOG_WARM_START__) return false;
+
+    try {
+      if (sessionStorage.getItem('horroreiro_catalog_session_snapshot') ||
+          sessionStorage.getItem('horroreiro_catalog_dom_snapshot')) return false;
+      const { page = 1, sortMode = 'default', viewMode = 'list', ...filters } =
+        JSON.parse(localStorage.getItem('horroreiro_catalog_state') || '{}');
+      return page === 1 && sortMode === 'default' && viewMode === 'list' && !Object.values(filters).some(Boolean);
+    } catch {
+      return false;
+    }
+  }
+
+  function prefetchCatalogFirstPage(env) {
+    const key = env?.SUPABASE_ANON_KEY;
+    if (!key || !canPrefetchCatalogFirstPage()) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2400);
+    return fetch('/supabase/rest/v1/rpc/get_catalog_page?p_page=1', {
+      credentials: 'omit',
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      signal: controller.signal
+    }).then(response => response.ok ? response.json() : null)
+      .catch(() => null)
+      .finally(() => clearTimeout(timer));
+  }
 
   function getVersionedScriptUrl(src, buildVersion) {
     const isLocalFile = window.location.protocol === 'file:';
@@ -80,7 +112,8 @@
 
   function runAppRuntime() {
     return window.HorroreiroPageRuntime.run(window.HorroreiroApp, {
-      onShellReady: markAppStarted
+      onShellReady: markAppStarted,
+      catalogFirstPageRequest
     });
   }
 
@@ -118,7 +151,9 @@
 
   envReadyPromise
     .then(() => {
-      const buildVersion = (window.__APP_ENV__ || window.__ENV__)?.APP_BUILD_VERSION || 'dev';
+      const env = window.__APP_ENV__ || window.__ENV__;
+      const buildVersion = env?.APP_BUILD_VERSION || 'dev';
+      catalogFirstPageRequest = prefetchCatalogFirstPage(env);
       preloadStartupScripts(buildVersion);
 
       const sharedLayoutPromise = loadScript('shared-layout.js', buildVersion);
