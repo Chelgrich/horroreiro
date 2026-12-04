@@ -88,6 +88,14 @@
   gap: 10px 14px;
 }
 
+[data-notification-preferences-retry]{
+  margin-top: 12px;
+}
+
+[data-notification-preferences-retry][hidden]{
+  display: none;
+}
+
 .notifications-page-preference{
   min-width: 0;
   display: inline-flex;

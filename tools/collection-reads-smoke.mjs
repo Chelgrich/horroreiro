@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { createNotificationsPageController } from '../notifications-page.js';
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 function functionSource(name) {
@@ -442,4 +443,60 @@ assert.equal(profile.dependencyMovieIds.length, 18, 'Activity for an unavailable
 const pagedRequests = requests.filter(request => request.isPaged);
 assert.ok(pagedRequests.every(request => request.orders.some(([key]) => key === (request.table === 'movie_rating_stats' ? 'movie_id' : 'id'))), 'Paged reads need deterministic ordering');
 assert.ok(requests.every(request => request.idCount === undefined || request.idCount <= 100));
-console.log('Collection reads smoke passed: catalog and import paging, bounded profile previews, failure and session isolation.');
+
+const originalDocument = globalThis.document;
+const originalWindow = globalThis.window;
+globalThis.document = { addEventListener() {} };
+globalThis.window = { matchMedia: () => ({ matches: false }) };
+try {
+  const notificationReads = [];
+  const readResults = new Map();
+  for (const table of ['notification_deliveries', 'notification_preferences']) {
+    let resolve;
+    const data = new Promise(ready => { resolve = ready; });
+    readResults.set(table, { data, resolve });
+  }
+  const readyProfile = Promise.withResolvers();
+  const settings = { setAttribute() {}, querySelector: () => ({}), querySelectorAll: () => [] };
+  const page = {
+    innerHTML: '',
+    querySelector(selector) {
+      return selector === '.notifications-page-settings' && this.innerHTML.includes('notifications-page-settings') ? settings : null;
+    }
+  };
+  let viewer = null;
+  const notifications = createNotificationsPageController({
+    notificationsPage: page,
+    supabaseClient: { from(table) {
+      notificationReads.push(table);
+      const { data } = readResults.get(table);
+      const query = { select: () => query, eq: () => query, order: () => query,
+        limit: () => data, maybeSingle: () => data };
+      return query;
+    } },
+    getCurrentUser: () => viewer, shouldUseAuthenticatedUi: () => Boolean(viewer),
+    hasWarmStartedPageDom: () => false, bindSharedAuthStateListener() {},
+    async restoreSession({ onViewerRestored }) {
+      viewer = { id: 'viewer' };
+      onViewerRestored(viewer);
+      await readyProfile.promise;
+    },
+    escapeHtml: String, buildFollowingPageUrl: () => '/following',
+    bindUserPageRailControls() {}, refreshNotificationsUnreadCount() {}
+  });
+  const initialization = notifications.initNotificationsPage();
+  assert.deepEqual(notificationReads, ['notification_preferences', 'notification_deliveries']);
+  readResults.get('notification_deliveries').resolve({ data: [], error: null });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(page.innerHTML, /notifications-page-list/, 'Feed renders while profile and preferences are pending');
+  assert.match(page.innerHTML, /aria-busy="true"/, 'Preferences stay pending until confirmed');
+  const feedHtml = page.innerHTML;
+  readResults.get('notification_preferences').resolve({ data: {}, error: null });
+  readyProfile.resolve();
+  await initialization;
+  assert.equal(page.innerHTML, feedHtml, 'Completing preferences must preserve the rendered feed');
+} finally {
+  globalThis.document = originalDocument;
+  globalThis.window = originalWindow;
+}
+console.log('Collection reads smoke passed: catalog and import paging, bounded profile previews, notifications startup, failure and session isolation.');

@@ -82,6 +82,8 @@ export function createNotificationsPageController(context = {}) {
   let isNotificationsPageMarkingAllRead = false;
   let isNotificationsPageClearingAll = false;
   let notificationsPagePreferences = null;
+  let preferencesRequest = null;
+  let didFailPreferences = false;
   const notificationPreferenceRequestKeys = new Set();
   const notificationReadDwellTimers = new Map();
   let notificationReadObserver = null;
@@ -103,6 +105,8 @@ export function createNotificationsPageController(context = {}) {
     hasLoadedFeed = false;
     notificationsPageItems = [];
     notificationsPagePreferences = null;
+    preferencesRequest = null;
+    didFailPreferences = false;
     notificationsPageFilter = 'all';
     isNotificationsPageMarkingAllRead = false;
     isNotificationsPageClearingAll = false;
@@ -311,7 +315,7 @@ export function createNotificationsPageController(context = {}) {
     return { ...NOTIFICATIONS_DEFAULT_PREFERENCES };
   }
 
-  async function hydrateNotificationItems(notificationRows) {
+  async function hydrateNotificationItems(notificationRows, waitForProfile) {
     if (!notificationRows.length) return [];
     const actorIds = [...new Set(
       notificationRows
@@ -338,7 +342,10 @@ export function createNotificationsPageController(context = {}) {
       fetchNotificationReviewSnippets(reviewSnippetIds),
       fetchNotificationCommentSnippets(commentSnippetIds)
     ]);
-    await ensurePreferredPosterImagesForMovies(digestMovies);
+    if (digestMovies.length) {
+      if (waitForProfile) await waitForProfile();
+      await ensurePreferredPosterImagesForMovies(digestMovies);
+    }
     const profilesById = new Map((profiles || []).map(profile => [String(profile.id), profile]));
     const notificationMoviesById = new Map((notificationMovies || []).map(movie => [String(movie.id), movie]));
     const digestMoviesById = new Map((digestMovies || []).map(movie => [String(movie.id), movie]));
@@ -674,7 +681,7 @@ export function createNotificationsPageController(context = {}) {
     return Object.entries(NOTIFICATIONS_PREFERENCE_LABELS)
       .map(([key, label]) => {
         const isChecked = Boolean(preferences?.[key]);
-        const isBusy = notificationPreferenceRequestKeys.has(key);
+        const isBusy = !preferences || notificationPreferenceRequestKeys.has(key);
 
         return `
           <label class="notifications-page-preference">
@@ -693,7 +700,7 @@ export function createNotificationsPageController(context = {}) {
 
   function renderNotificationsPagePreferences(preferences) {
     return `
-      <section class="notifications-page-settings">
+      <section class="notifications-page-settings" aria-busy="${!preferences && !didFailPreferences}">
         <div class="notifications-page-settings-header">
           <h2>Настройки уведомлений</h2>
           <a href="${escapeHtml(buildFollowingPageUrl())}" class="notifications-page-settings-action">
@@ -711,6 +718,9 @@ export function createNotificationsPageController(context = {}) {
         <div class="notifications-page-preferences">
           ${renderNotificationsPreferenceToggles(preferences)}
         </div>
+        <button type="button" class="secondary-button" data-notification-preferences-retry ${didFailPreferences ? '' : 'hidden'}>
+          Повторить загрузку настроек
+        </button>
       </section>
     `;
   }
@@ -933,19 +943,18 @@ export function createNotificationsPageController(context = {}) {
     `;
   }
 
-  function renderNotificationsPage(data = {}) {
+  function renderNotificationsPage() {
     if (!notificationsPage) {
       return;
     }
 
     clearNotificationReadDwellTimers();
 
-    const items = data.items || notificationsPageItems || [];
-    const preferences = data.preferences || notificationsPagePreferences || NOTIFICATIONS_DEFAULT_PREFERENCES;
+    const items = notificationsPageItems;
 
     document.title = 'Уведомления — Хоррорейро';
     notificationsPage.innerHTML = `
-      ${renderNotificationsPagePreferences(preferences)}
+      ${renderNotificationsPagePreferences(notificationsPagePreferences)}
       <section class="notifications-page-feed">
         <div class="notifications-page-section-header">
           <h2>Лента уведомлений</h2>
@@ -956,6 +965,36 @@ export function createNotificationsPageController(context = {}) {
     `;
     bindUserPageRailControls(notificationsPage);
     bindNotificationsPageReadTracking();
+  }
+
+  function syncNotificationPreferenceControls() {
+    const panel = notificationsPage.querySelector('.notifications-page-settings');
+    if (!panel) return;
+    panel.setAttribute('aria-busy', String(!notificationsPagePreferences && !didFailPreferences));
+    panel.querySelector('[data-notification-preferences-retry]').hidden = !didFailPreferences;
+    for (const input of panel.querySelectorAll('[data-notification-preference-key]')) {
+      const key = input.dataset.notificationPreferenceKey;
+      input.checked = Boolean(notificationsPagePreferences?.[key]);
+      input.disabled = !notificationsPagePreferences || notificationPreferenceRequestKeys.has(key);
+    }
+  }
+
+  function loadNotificationPreferences() {
+    if (!viewer || notificationsPagePreferences || preferencesRequest) return;
+    const actor = viewer;
+    didFailPreferences = false;
+    syncNotificationPreferenceControls();
+    preferencesRequest = fetchCurrentNotificationPreferences(actor).then(preferences => {
+      if (viewer === actor) notificationsPagePreferences = preferences;
+    }).catch(error => {
+      if (viewer !== actor) return;
+      didFailPreferences = true;
+      console.warn('Ошибка загрузки настроек уведомлений:', error);
+    }).finally(() => {
+      if (viewer !== actor) return;
+      preferencesRequest = null;
+      syncNotificationPreferenceControls();
+    });
   }
 
   function clearNotificationReadDwellTimers() {
@@ -1311,6 +1350,11 @@ export function createNotificationsPageController(context = {}) {
       return true;
     }
 
+    if (event.target?.closest?.('[data-notification-preferences-retry]')) {
+      loadNotificationPreferences();
+      return true;
+    }
+
     const filterButton = event.target?.closest?.('[data-notification-filter]');
 
     if (filterButton) {
@@ -1386,16 +1430,16 @@ export function createNotificationsPageController(context = {}) {
       return;
     }
 
-    if (!actor || notificationPreferenceRequestKeys.has(normalizedKey)) {
+    if (!actor || !notificationsPagePreferences || notificationPreferenceRequestKeys.has(normalizedKey)) {
       return;
     }
 
     notificationPreferenceRequestKeys.add(normalizedKey);
     notificationsPagePreferences = {
-      ...(notificationsPagePreferences || NOTIFICATIONS_DEFAULT_PREFERENCES),
+      ...notificationsPagePreferences,
       [normalizedKey]: Boolean(value)
     };
-    renderNotificationsPage();
+    syncNotificationPreferenceControls();
 
     try {
       const { error } = await supabaseClient
@@ -1419,14 +1463,14 @@ export function createNotificationsPageController(context = {}) {
       if (viewer !== actor) return;
       console.error('Ошибка обновления настройки уведомлений:', error);
       notificationsPagePreferences = {
-        ...(notificationsPagePreferences || NOTIFICATIONS_DEFAULT_PREFERENCES),
+        ...notificationsPagePreferences,
         [normalizedKey]: !Boolean(value)
       };
       showAppMessage('Не удалось обновить настройку уведомлений.', 'error', true);
     } finally {
       if (viewer === actor) {
         notificationPreferenceRequestKeys.delete(normalizedKey);
-        renderNotificationsPage();
+        syncNotificationPreferenceControls();
       }
     }
   }
@@ -1442,7 +1486,7 @@ export function createNotificationsPageController(context = {}) {
     return true;
   }
 
-  async function loadNotificationsPage() {
+  async function loadNotificationsPage({ waitForProfile } = {}) {
     if (!notificationsPage) {
       return;
     }
@@ -1453,15 +1497,13 @@ export function createNotificationsPageController(context = {}) {
       return;
     }
 
+    loadNotificationPreferences();
     return runFeedRequest(async (actor, isCurrent) => {
-      const [rows, preferences] = await Promise.all([
-        fetchNotificationsPageRows(actor), hasLoadedFeed ? null : fetchCurrentNotificationPreferences(actor)
-      ]);
+      const rows = await fetchNotificationsPageRows(actor);
       if (!isCurrent()) return;
-      const items = await hydrateNotificationItems(rows);
+      const items = await hydrateNotificationItems(rows, waitForProfile);
       if (!isCurrent()) return;
       notificationsPageItems = sortNotificationItems(items);
-      if (!hasLoadedFeed) notificationsPagePreferences = preferences;
       renderNotificationsPage();
       hasLoadedFeed = true;
       void refreshNotificationsUnreadCount();
@@ -1530,8 +1572,12 @@ export function createNotificationsPageController(context = {}) {
       }
     });
 
-    await restoreSession();
-    await loadNotificationsPage();
+    let firstFeed;
+    const sessionReady = restoreSession({
+      onViewerRestored: () => { firstFeed = loadNotificationsPage({ waitForProfile: () => sessionReady }); }
+    });
+    await sessionReady;
+    await (firstFeed ?? loadNotificationsPage());
   }
 
   return {

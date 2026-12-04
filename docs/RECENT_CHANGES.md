@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-04 — Start notifications on viewer restoration
+
+- The notifications page starts deliveries and preferences when session restore confirms the viewer, in parallel with the profile. Preferences update their own controls without replacing feed cards. The controls stay disabled until saved values arrive and offer a retry if the preference read fails.
+- When a feed includes a movie digest, its posters still use the confirmed profile preference. Account changes invalidate both requests before they can render another viewer's content.
+
 ## 2026-12-04 — Load auth forms on demand
 
 - Ordinary pages restore the Supabase session without fetching the forms controller. Opening the form loads it once, including sign-in prompts from protected actions. Confirmation and recovery links load the controller during startup and use the URL captured before SDK initialization.

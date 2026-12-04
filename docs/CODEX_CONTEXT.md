@@ -535,7 +535,7 @@ Notifications include:
 
 Notifications page:
 
-- settings live on the page;
+- the feed and its settings start independent reads as soon as session restoration accepts the viewer. Settings update their own controls, and digest poster selection waits for the profile preference when needed;
 - unread indicator appears in header/account menu;
 - the header's shared visible-tab refresh tick also refreshes the mounted notifications feed. The page controller reads the latest delivery IDs and read state, hydrates new cards, patches surviving DOM in place and invalidates outstanding work on viewer changes or confirmed writes;
 - read state is not set by random click; current behavior includes dwell/interaction logic.
