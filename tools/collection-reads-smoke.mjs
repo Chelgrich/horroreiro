@@ -602,6 +602,55 @@ try {
   notificationCache.set(indexKey, new Response(JSON.stringify({ ...replacement, userId: 'another-viewer' })));
   await replies.controller.refreshNotificationsPage({ scheduled: true });
   assert.equal(warmReads.length, 6, 'The same browser never reuses a different viewer’s index');
+
+  const itemsSource = (await readFile(new URL('../notifications-page.js', import.meta.url), 'utf8'))
+    .replace('export function createNotificationsPageController', 'function createNotificationsPageController')
+    .replace('    initNotificationsPage,', '    readItemsForTest: ids => fetchNotificationItems(viewer, ids),\n    initNotificationsPage,');
+  const itemsSandbox = vm.createContext({ caches: globalThis.caches, Response });
+  vm.runInContext(itemsSource, itemsSandbox);
+  const itemReads = [];
+  let itemsLock = Promise.resolve();
+  function notificationItemTab(userId) {
+    const controller = itemsSandbox.createNotificationsPageController({
+      getCurrentUser: () => ({ id: userId }), shouldUseAuthenticatedUi: () => true,
+      hasWarmStartedPageDom: () => false,
+      withNotificationBrowserLock(resource, viewerId, task) {
+        assert.equal(resource, 'horroreiro-notification-items');
+        assert.equal(viewerId, userId);
+        const request = itemsLock.then(() => task(true));
+        itemsLock = request.catch(() => {});
+        return request;
+      },
+      supabaseClient: { async rpc(name, { p_event_ids: ids }, options) {
+        assert.equal(name, 'get_notification_items');
+        assert.equal(options.get, true);
+        itemReads.push([userId, ...ids]);
+        const rows = Array.from(ids, id => ({ event_id: id, notification_events: {
+          type: 'comment_reply', movie_id: 'film', entity_id: 'comment'
+        } }));
+        return { data: { rows, movies: [{ id: 'film' }], reviews: [],
+          comments: [{ id: 'comment', comment_text: 'Visible excerpt' }] }, error: null };
+      } }
+    });
+    controller.syncViewer();
+    return controller;
+  }
+  const firstItemTab = notificationItemTab('viewer');
+  const secondItemTab = notificationItemTab('viewer');
+  const firstItems = await Promise.all([
+    firstItemTab.readItemsForTest(['a']), secondItemTab.readItemsForTest(['a'])
+  ]);
+  assert.deepEqual(itemReads, [['viewer', 'a']]);
+  assert(firstItems.every(items => items[0].commentSnippet.comment_text === 'Visible excerpt'));
+  const overlapping = await Promise.all([
+    firstItemTab.readItemsForTest(['a', 'b']), secondItemTab.readItemsForTest(['b', 'c'])
+  ]);
+  assert.deepEqual(itemReads, [['viewer', 'a'], ['viewer', 'b'], ['viewer', 'c']]);
+  assert.deepEqual(overlapping.map(items => Array.from(items, item => item.id)), [['a', 'b'], ['b', 'c']]);
+  notificationCache.set(`${indexKey}/revision`, new Response(JSON.stringify('clear action')));
+  await notificationItemTab('viewer').readItemsForTest(['a']);
+  await notificationItemTab('another-viewer').readItemsForTest(['a']);
+  assert.deepEqual(itemReads.slice(3), [['viewer', 'a'], ['another-viewer', 'a']]);
 } finally {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;

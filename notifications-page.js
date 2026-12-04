@@ -5,8 +5,10 @@ const NOTIFICATION_INDEX_SELECT = 'notification_events (type, created_at)';
 const NOTIFICATION_INDEX_CACHE_NAME = 'horroreiro-notification-index';
 const NOTIFICATION_INDEX_CACHE_KEY = '/notifications-index-v1';
 const NOTIFICATION_INDEX_REVISION_KEY = '/notifications-index-v1/revision';
+const NOTIFICATION_ITEMS_LOCK_NAME = 'horroreiro-notification-items';
+const NOTIFICATION_ITEMS_CACHE_KEY = '/notifications-items-v1';
 // The timer callbacks for the same minute can arrive a few seconds apart.
-const NOTIFICATION_INDEX_POLL_REUSE_MS = 5000;
+const NOTIFICATION_FEED_REUSE_MS = 5000;
 const NOTIFICATION_READ_DWELL_MS = 1300;
 const NOTIFICATION_READ_VISIBILITY_RATIO = 0.7;
 const NOTIFICATION_CONTEXT_SNIPPET_LABELS = {
@@ -224,7 +226,7 @@ export function createNotificationsPageController(context = {}) {
     };
   }
 
-  async function openSharedNotificationIndexCache() {
+  async function openSharedNotificationCache() {
     try {
       return await globalThis.caches?.open(NOTIFICATION_INDEX_CACHE_NAME);
     } catch {
@@ -232,7 +234,7 @@ export function createNotificationsPageController(context = {}) {
     }
   }
 
-  async function readSharedNotificationIndexEntry(cache, key) {
+  async function readSharedNotificationEntry(cache, key) {
     try {
       const response = await cache?.match(key);
       return await response?.json() ?? null;
@@ -243,24 +245,27 @@ export function createNotificationsPageController(context = {}) {
 
   async function invalidateSharedNotificationIndex() {
     try {
-      const cache = await openSharedNotificationIndexCache();
+      const cache = await openSharedNotificationCache();
       if (!cache) return;
       const revision = crypto.randomUUID();
       await cache.put(NOTIFICATION_INDEX_REVISION_KEY, new Response(JSON.stringify(revision)));
-      await cache.delete(NOTIFICATION_INDEX_CACHE_KEY);
+      await Promise.all([
+        cache.delete(NOTIFICATION_INDEX_CACHE_KEY),
+        cache.delete(NOTIFICATION_ITEMS_CACHE_KEY)
+      ]);
     } catch {
       // The local feed still applies the mutation directly.
     }
   }
 
   async function fetchNotificationIndex(actor, scheduled) {
-    const acceptAfter = Date.now() - (scheduled ? NOTIFICATION_INDEX_POLL_REUSE_MS : 0);
+    const acceptAfter = Date.now() - (scheduled ? NOTIFICATION_FEED_REUSE_MS : 0);
     const rows = await withNotificationBrowserLock(NOTIFICATION_INDEX_CACHE_NAME, actor.id, async coordinated => {
       if (viewer !== actor) return null;
-      const cache = coordinated ? await openSharedNotificationIndexCache() : null;
+      const cache = coordinated ? await openSharedNotificationCache() : null;
       const [snapshot, revision] = await Promise.all([
-        readSharedNotificationIndexEntry(cache, NOTIFICATION_INDEX_CACHE_KEY),
-        readSharedNotificationIndexEntry(cache, NOTIFICATION_INDEX_REVISION_KEY)
+        readSharedNotificationEntry(cache, NOTIFICATION_INDEX_CACHE_KEY),
+        readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY)
       ]);
       if (viewer !== actor) return null;
       if (snapshot?.userId === actor.id && snapshot.revision === revision && Array.isArray(snapshot.rows) &&
@@ -279,7 +284,7 @@ export function createNotificationsPageController(context = {}) {
       if (error) throw error;
       if (viewer !== actor) return null;
       if (cache) {
-        if (await readSharedNotificationIndexEntry(cache, NOTIFICATION_INDEX_REVISION_KEY) !== revision) return null;
+        if (await readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY) !== revision) return null;
         if (viewer !== actor) return null;
         try {
           await cache.put(NOTIFICATION_INDEX_CACHE_KEY, new Response(JSON.stringify({
@@ -307,10 +312,51 @@ export function createNotificationsPageController(context = {}) {
     }));
   }
 
-  async function fetchNotificationItems(eventIds) {
-    const { data, error } = await supabaseClient.rpc('get_notification_items', { p_event_ids: eventIds }, { get: true });
-    if (error) throw error;
-    return readNotificationItems(data);
+  function fetchNotificationItems(actor, eventIds) {
+    const acceptAfter = Date.now() - NOTIFICATION_FEED_REUSE_MS;
+    return withNotificationBrowserLock(NOTIFICATION_ITEMS_LOCK_NAME, actor.id, async coordinated => {
+      if (viewer !== actor) return null;
+      const cache = coordinated ? await openSharedNotificationCache() : null;
+      const [snapshot, revision] = await Promise.all([
+        readSharedNotificationEntry(cache, NOTIFICATION_ITEMS_CACHE_KEY),
+        readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY)
+      ]);
+      if (viewer !== actor) return null;
+
+      const byId = new Map();
+      if (snapshot?.userId === actor.id && snapshot.revision === revision &&
+          Array.isArray(snapshot.entries) && snapshot.entries.length <= NOTIFICATIONS_HISTORY_LIMIT) {
+        const now = Date.now();
+        for (const entry of snapshot.entries) {
+          if (typeof entry?.id === 'string' && (entry.item === null || entry.item?.id === entry.id) &&
+              Number.isFinite(entry.fetchedAt) && entry.fetchedAt >= acceptAfter && entry.fetchedAt <= now) {
+            byId.set(entry.id, entry);
+          }
+        }
+      }
+
+      const needed = eventIds.filter(id => !byId.has(id));
+      if (needed.length) {
+        const { data, error } = await supabaseClient.rpc('get_notification_items', { p_event_ids: needed }, { get: true });
+        if (error) throw error;
+        if (viewer !== actor) return null;
+        const items = new Map(readNotificationItems(data).map(item => [item.id, item]));
+        const fetchedAt = Date.now();
+        for (const id of needed) byId.set(id, { id, fetchedAt, item: items.get(id) || null });
+
+        if (cache) {
+          if (await readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY) !== revision || viewer !== actor) return null;
+          try {
+            await cache.put(NOTIFICATION_ITEMS_CACHE_KEY, new Response(JSON.stringify({
+              userId: actor.id, revision, entries: [...byId.values()].slice(-NOTIFICATIONS_HISTORY_LIMIT)
+            })));
+          } catch {
+            // The requesting tab can still use the RPC response.
+          }
+        }
+      }
+      return eventIds.map(id => byId.get(id)?.item).filter(Boolean);
+    });
   }
 
   async function fetchNotificationsStart() {
@@ -1586,9 +1632,9 @@ export function createNotificationsPageController(context = {}) {
     const ids = getMissingVisibleIds();
     if (!ids.length) return;
     didFailNextPage = false;
-    return runFeedRequest(async (_actor, isCurrent) => {
-      const rows = await fetchNotificationItems(ids);
-      if (!isCurrent()) return;
+    return runFeedRequest(async (actor, isCurrent) => {
+      const rows = await fetchNotificationItems(actor, ids);
+      if (!rows || !isCurrent()) return;
       const items = await hydrateNotificationActors(rows);
       if (!isCurrent()) return;
       const previous = notificationsPageItems;
@@ -1614,13 +1660,13 @@ export function createNotificationsPageController(context = {}) {
     }
 
     loadNotificationPreferences();
-    return runFeedRequest(async (_actor, isCurrent) => {
+    return runFeedRequest(async (actor, isCurrent) => {
       const { index, rows } = await fetchNotificationsStart();
       if (!isCurrent()) return;
       const needed = getMissingVisibleIds(index, rows);
       const visibleIds = new Set(getFilteredNotificationIndex(index).slice(0, visibleLimit).map(entry => entry.id));
-      const extraRows = needed.length ? await fetchNotificationItems(needed) : [];
-      if (!isCurrent()) return;
+      const extraRows = needed.length ? await fetchNotificationItems(actor, needed) : [];
+      if (!extraRows || !isCurrent()) return;
       const items = await hydrateNotificationActors([...rows.filter(row => visibleIds.has(row.id)), ...extraRows], waitForProfile);
       if (!isCurrent()) return;
       didFailNextPage = false;
@@ -1677,8 +1723,8 @@ export function createNotificationsPageController(context = {}) {
       })) return;
       let items = [];
       if (newIds.length) {
-        const rows = await fetchNotificationItems(newIds);
-        if (!isCurrent()) return;
+        const rows = await fetchNotificationItems(actor, newIds);
+        if (!rows || !isCurrent()) return;
         items = await hydrateNotificationActors(rows, waitForProfile);
         if (!isCurrent()) return;
       }

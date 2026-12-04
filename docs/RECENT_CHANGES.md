@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Share notification card reads across tabs
+
+- Each tab still selects the events needed for its own filter and visible window. The short-lived same-viewer cache reuses items by event ID, and the next RPC requests only the missing IDs. Confirmed read or clear actions invalidate the shared deliveries and card data.
+
 ## 2026-12-04 — Share notification index checks across tabs
 
 - Concurrent feed checks for the same viewer reuse one response containing delivery metadata. The browser lock stays held until the snapshot is written to Cache Storage so a tab in another renderer can read it. Each tab applies its own filters and loads the missing cards for its visible window. Read or clear actions invalidate the shared index. Returning from a movie still checks for a current response.
