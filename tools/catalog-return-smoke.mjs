@@ -94,7 +94,7 @@ for (const savedPreference of [true, false]) {
 
 const firstPage = Array.from({ length: 40 }, (_, index) => ({ id: index + 1 }));
 const lastPage = [{ id: 41 }];
-const sharedMovies = [{ id: 'public-movie', title: 'Cached movie' }];
+const sharedMovies = [{ id: 'public-movie', title: 'Cached movie', russian_poster_url: null }];
 const cachedResponses = new Map();
 globalThis.caches = {
   match: async key => cachedResponses.get(key)?.clone(),
@@ -104,7 +104,9 @@ await cache.writeSharedCatalogIndex('shared', sharedMovies);
 const cachedIndex = await cache.readSharedCatalogIndex();
 assert.equal(cachedIndex.revision, 'shared');
 assert.deepEqual(cachedIndex.movies, sharedMovies);
-cachedResponses.set('/catalog-index', new Response('broken'));
+await cache.writeSharedCatalogIndex('legacy', [{ id: 'movie-without-selection' }]);
+assert.equal((await cache.readSharedCatalogIndex()).revision, 'shared');
+cachedResponses.set('/catalog-index-v2', new Response('broken'));
 assert.equal(await cache.readSharedCatalogIndex(), null, 'A broken index must behave as a cache miss');
 const ratingRows = [{ movie_id: 'public-movie', average_rating: 6, votes_count: 2, rating_sum: 12 }];
 await cache.writeSharedCatalogSummary('ratings', 'rating-4', ratingRows);

@@ -29,8 +29,8 @@ function notifyError(onError, error) {
 }
 
 const sharedCatalogCacheName = 'horroreiro-public-catalog';
-const sharedIndexKey = '/catalog-index';
-const sharedIndexVersion = 1;
+const sharedIndexVersion = 2;
+const sharedIndexKey = `/catalog-index-v${sharedIndexVersion}`;
 const sharedLinksKey = '/catalog-links-v1';
 
 async function readSharedCatalogEntry(key) {
@@ -59,6 +59,7 @@ export async function readSharedCatalogIndex() {
 }
 
 export function writeSharedCatalogIndex(revision, movies) {
+  if (movies.some(movie => !movie || !Object.hasOwn(movie, 'russian_poster_url'))) return;
   return writeSharedCatalogEntry(sharedIndexKey, { version: sharedIndexVersion, revision, movies });
 }
 

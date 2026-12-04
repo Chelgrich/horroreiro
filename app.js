@@ -3876,7 +3876,12 @@ async function ensurePreferredPosterImagesForMovies(movies = [], options = {}) {
     return new Map();
   }
 
-  return fetchMoviePosterImagesForMoviesSafe(getNormalizedMovieIdsFromMovies(movies), options);
+  const missing = Array.isArray(movies) ? movies.filter(movie => !hasCatalogPosterSelection(movie)) : [];
+  return fetchMoviePosterImagesForMoviesSafe(getNormalizedMovieIdsFromMovies(missing), options);
+}
+
+function hasCatalogPosterSelection(movie) {
+  return Boolean(movie && Object.hasOwn(movie, 'russian_poster_url'));
 }
 
 function getMoviePreferredPosterUrl(movie) {
@@ -3885,6 +3890,7 @@ function getMoviePreferredPosterUrl(movie) {
   if (!movie?.id || !shouldPreferRussianPosters()) {
     return primaryPosterUrl;
   }
+  if (hasCatalogPosterSelection(movie)) return String(movie.russian_poster_url || '').trim() || primaryPosterUrl;
 
   const [firstAdditionalPoster] = getMoviePosterImages(movie.id);
   const russianPosterUrl = String(firstAdditionalPoster?.image_url || '').trim();
@@ -10555,6 +10561,7 @@ const MOVIE_CATALOG_LIST_SELECT = `
   tags_perceived,
   search_aliases,
   poster_url,
+  russian_poster_url,
   release_year,
   release_month,
   sort_order,
@@ -10627,7 +10634,7 @@ function orderMovieTaxonomy(query) {
     .order('country_id', { foreignTable: 'movie_countries', ascending: true });
 }
 
-const OPTIONAL_MOVIE_SELECT_COLUMNS = ['trailer_url', 'runtime_minutes', 'tmdb_url'];
+const OPTIONAL_MOVIE_SELECT_COLUMNS = ['trailer_url', 'runtime_minutes', 'tmdb_url', 'russian_poster_url'];
 let movieRuntimeMinutesColumnAvailable = true;
 let movieTmdbUrlColumnAvailable = true;
 
@@ -15121,7 +15128,7 @@ let catalogPosterView = null;
 function createCatalogPosterOptions({ deferMissing = false } = {}) {
   let prioritySlots = CATALOG_PRIORITY_POSTER_COUNT;
   return movie => {
-    const deferPoster = deferMissing && !moviePosterImagesLoadedByMovieId.has(String(movie.id));
+    const deferPoster = deferMissing && !hasCatalogPosterSelection(movie) && !moviePosterImagesLoadedByMovieId.has(String(movie.id));
     const isPriorityPoster = prioritySlots > 0 && (deferPoster || Boolean(getMoviePreferredPosterUrl(movie)));
     if (isPriorityPoster) prioritySlots -= 1;
     return { isPriorityPoster, deferPoster };
@@ -15134,7 +15141,7 @@ async function loadCatalogPagePosters(pageMovies, { refresh = false } = {}) {
   const preferRussianPosters = shouldPreferRussianPosters();
   if (!preferRussianPosters && !refresh) return;
   const missing = preferRussianPosters
-    ? pageMovies.filter(movie => !moviePosterImagesLoadedByMovieId.has(String(movie.id))) : [];
+    ? pageMovies.filter(movie => !hasCatalogPosterSelection(movie) && !moviePosterImagesLoadedByMovieId.has(String(movie.id))) : [];
   if (!refresh && !missing.length && !container.querySelector('[data-catalog-poster-pending]')) return;
   const { isCurrent } = getAuthSessionController().captureSession();
   if (missing.length) await ensurePreferredPosterImagesForMovies(missing);

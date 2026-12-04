@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Include the Russian poster URL in catalog cards
+
+- The bounded page RPC and complete catalog projection return the first additional poster URL or `null`. The catalog can choose the image immediately from the viewer's preference. Its complete rows need no gallery request on startup, pagination, filtering or preference changes. Rows without the new projection still use the existing gallery fallback. The shared index cache has a new version, and detail pages still load their full galleries.
+
 ## 2026-12-04 — Request catalog pages in groups of 40
 
 - The ordinary catalog reads up to 40 movies, an exact total and the catalog revisions from one public RPC. The timeout fallback requests the same range with an exact count. The browser requests the complete index on demand for search, filters, non-default sorting, grouped releases and existing editor pickers that use it.

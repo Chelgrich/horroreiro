@@ -290,7 +290,7 @@ The personal data layer reads ratings and watchlist rows in ID batches for the c
 
 Catalog fast-return startup:
 
-- The Russian-poster preference loads gallery rows for the selected catalog page only, after filters and pagination choose its movies. New poster slots hold their dimensions until the shared gallery cache fills. When the live preference differs from the saved one, the catalog replaces mounted images after decoding. Warm DOM retains its posters during revalidation and pending slots are excluded from snapshot capture. In-flight gallery batches share per-movie requests, and a forced reload can supersede an older batch.
+- Catalog rows include the selected Russian poster URL or `null`, so the viewer preference picks an image as soon as the cards render. Incomplete rows can still load gallery rows for the visible page. When the live preference differs from the saved one, the catalog replaces mounted images after decoding. Warm DOM retains its posters during revalidation and pending slots are excluded from snapshot capture. Detail pages load full galleries separately.
 
 - `catalog-warm-start.js` can restore the saved catalog DOM before the full app starts. `index.html` reveals a styled shell with those cards or static skeletons, and reserves shared-header space until shared UI mounts. Cold desktop startup shows two rows and keeps the footer below the viewport. Mobile startup shows one row.
 - Catalog warm-start should rely on snapshot validity, not only on the explicit fast-return flag or `PerformanceNavigationTiming.type === "back_forward"`. The browser Back/Forward path is not perfectly consistent across cache-restore and reload scenarios, while a valid same-tab snapshot is the stable signal.
@@ -360,8 +360,7 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
-2. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
+1. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
 
 Completed performance priorities:
 
@@ -376,6 +375,7 @@ Completed performance priorities:
 9. Completed. Load the follow list once on `/following` and one relationship on another viewer's profile.
 10. Completed. Use the same viewer's saved poster preference during catalog startup and reconcile it after the profile loads.
 11. Completed. Load ordinary catalog pages in 40-row windows with an exact total and read the complete index on demand.
+12. Completed. Include the selected Russian poster URL in catalog rows and reuse it during preference changes.
 
 Earlier optimization work:
 

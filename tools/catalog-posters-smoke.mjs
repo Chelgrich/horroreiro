@@ -8,7 +8,7 @@ const functions = [
   'normalizeMoviePosterImageRows', 'setMoviePosterImagesCache', 'getMoviePosterImages',
   'getNormalizedMovieIdsFromMovies', 'fetchMoviePosterImagesForMovie', 'fetchMoviePosterImagesForMovies',
   'loadMoviePosterImagesChunk', 'fetchAllSupabaseRows', 'fetchAllSupabaseRowsResult',
-  'fetchMoviePosterImagesForMoviesSafe', 'ensurePreferredPosterImagesForMovies', 'getMoviePreferredPosterUrl',
+  'fetchMoviePosterImagesForMoviesSafe', 'ensurePreferredPosterImagesForMovies', 'getMoviePreferredPosterUrl', 'hasCatalogPosterSelection',
   'createCatalogPosterOptions', 'loadCatalogPagePosters', 'loadCatalogPageDetails', 'replaceCatalogCards',
   'renderCatalogMovieCards', 'renderMovies', 'goToCatalogPage', 'normalizeCatalogPageNumber',
   'preservePaintedPoster', 'normalizeSearchText', 'getCatalogMovieMeta', 'buildCatalogMovieMeta', 'rebuildCatalogMovieMeta',
@@ -148,6 +148,16 @@ function fixture() {
 }
 
 const normal = fixture();
+const inline = fixture();
+inline.setMovies(baseline.map(movie => ({ ...movie, russian_poster_url: movie.id === '5' ? null : `ru-${movie.id}` })));
+inline.ctx.renderMovies();
+assert.equal(inline.cards.children[0].poster, 'ru-0', 'The selected poster is present in the first render');
+assert.equal(inline.cards.children[5].poster, 'base-5', 'A known missing alternate uses the original immediately');
+await flush();
+await inline.ctx.goToCatalogPage(2);
+await flush();
+assert.equal(inline.cards.children[0].poster, 'ru-40');
+assert.deepEqual(inline.requests, [], 'Complete catalog rows need no gallery reads on either page');
 const bulk = fixture();
 await bulk.ctx.fetchMoviePosterImagesForMovies(baseline.slice(0, 205).map(movie => movie.id));
 assert.deepEqual(bulk.requests.map(ids => ids.length), [100, 100, 5]);
