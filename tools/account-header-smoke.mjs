@@ -136,16 +136,22 @@ assert.equal(intervals.size, 0, 'Logout stops polling');
 
 // Exercise the real unread request and identity transition with interleaved responses.
 const source = (await readFile(new URL('../app.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
-const bindings = ['setCurrentSessionUser', 'resetNotificationsUnreadCount', 'refreshNotificationsUnreadCount']
+const bindings = [
+  'setCurrentSessionUser', 'resetNotificationsUnreadCount', 'refreshNotificationsUnreadCount',
+  'applyNotificationsUnreadChange', 'publishNotificationsUnreadChange'
+]
   .map(name => source.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n\\}`))[0]).join('\n');
 const pending = [];
 const badges = [];
+const broadcasts = [];
 const ctx = vm.createContext({
   isCatalogPage: () => false,
   currentUser: null, currentUserRole: null, currentUserProfile: null, profileFollowActions: null, profileSettingsController: null,
   notificationsPageController: null, editorPageController: null,
   notificationsUnreadCount: 0, notificationsUnreadUserId: '', notificationsUnreadRefreshPromise: null,
-  notificationsUnreadFetchedAt: 0, areNotificationsUnavailable: false, NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS: 60000,
+  notificationsUnreadFetchedAt: 0, notificationsUnreadRequestedAt: 0,
+  areNotificationsUnavailable: false, NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS: 60000,
+  notificationsUnreadChannel: { postMessage: change => broadcasts.push(change) },
   updateAdminStatus() {}, rebuildMovieRatingIndexes() {}, rebuildCurrentUserWatchlistIndex() {},
   syncAccountHeader: () => badges.push(ctx.notificationsUnreadCount),
   shouldUseAuthenticatedUi: () => Boolean(ctx.currentUser),
@@ -181,8 +187,27 @@ onRefresh = ctx.refreshNotificationsUnreadCount;
 const tick = intervals.values().next().value;
 tick();
 assert.equal(pending[3].id, 'b');
-pending[3].resolve({ count: 1, error: null });
+pending[3].resolve({ count: 4, error: null });
 await ctx.notificationsUnreadRefreshPromise;
 assert(!get('authNotificationBadge').hidden, 'A background count refresh reveals the badge without a page reload');
-assert.equal(get('notificationsMenuBadge').textContent, '1');
+assert.equal(get('notificationsMenuBadge').textContent, '4');
+
+ctx.applyNotificationsUnreadChange({ userId: 'a', all: true, confirmedAt: Date.now() });
+ctx.applyNotificationsUnreadChange({ userId: 'b', all: 'true', confirmedAt: Date.now() });
+ctx.applyNotificationsUnreadChange({ userId: 'b', all: false, confirmedAt: ctx.notificationsUnreadRequestedAt - 1 });
+assert.equal(get('notificationsMenuBadge').textContent, '4', 'Ignore another viewer, invalid data and changes older than the last count read');
+ctx.applyNotificationsUnreadChange({ userId: 'b', all: false, confirmedAt: Date.now() });
+assert.equal(get('notificationsMenuBadge').textContent, '3');
+assert.equal(broadcasts.length, 0, 'Receiving a message never sends it back');
+const staleCount = ctx.refreshNotificationsUnreadCount({ force: true });
+ctx.publishNotificationsUnreadChange('b', { all: true });
+assert(get('authNotificationBadge').hidden);
+assert(get('notificationsMenuBadge').hidden);
+assert.equal(broadcasts[0].userId, 'b');
+assert.equal(broadcasts[0].all, true);
+pending[4].resolve({ count: 3, error: null });
+await staleCount;
+assert.equal(await ctx.refreshNotificationsUnreadCount(), 0);
+assert.equal(pending.length, 5, 'The stale response and the visibility check add no count read');
+assert(get('authNotificationBadge').hidden);
 console.log('Account header smoke passed.');

@@ -67,8 +67,7 @@ export function createNotificationsPageController(context = {}) {
     isNotificationsUnavailableError,
     setNotificationsUnavailable,
     refreshNotificationsUnreadCount,
-    setNotificationsUnreadCount,
-    decrementNotificationsUnreadCount
+    publishNotificationsUnreadChange
   } = context;
 
   let notificationsPageItems = [];
@@ -1205,13 +1204,13 @@ export function createNotificationsPageController(context = {}) {
         if (isNotificationsUnavailableError(error)) setNotificationsUnavailable(true);
         throw error;
       }
+      if (data?.length) publishNotificationsUnreadChange(actor.id);
       feedVersion += 1;
       const currentItem = getNotificationItemByEventId(normalizedEventId);
       if (!currentItem || currentItem.readAt) return;
       currentItem.readAt = readAt;
       const indexItem = notificationsPageIndex.find(entry => entry.id === normalizedEventId);
       if (indexItem) indexItem.readAt = readAt;
-      if (data?.length) decrementNotificationsUnreadCount(1);
       if (rerender) renderNotificationsPage();
       else {
         const node = getNotificationElementByEventId(normalizedEventId);
@@ -1265,7 +1264,7 @@ export function createNotificationsPageController(context = {}) {
         ...item,
         readAt: item.readAt || readAt
       })));
-      setNotificationsUnreadCount(0, { userId: actor.id, fetchedAt: Date.now() });
+      publishNotificationsUnreadChange(actor.id, { all: true });
     } catch (error) {
       if (viewer !== actor) return;
       console.error('Ошибка отметки уведомлений прочитанными:', error);
@@ -1314,7 +1313,7 @@ export function createNotificationsPageController(context = {}) {
         feedVersion += 1;
         updateNotificationWindow([]);
         visibleLimit = NOTIFICATIONS_PAGE_SIZE;
-        setNotificationsUnreadCount(0, { userId: actor.id, fetchedAt: Date.now() });
+        publishNotificationsUnreadChange(actor.id, { all: true });
       } catch (error) {
         if (viewer !== actor) return;
         console.error('Ошибка очистки уведомлений:', error);

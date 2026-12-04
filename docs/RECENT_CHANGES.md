@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Synchronize the unread badge across tabs
+
+- After a confirmed read or clear, open tabs for the same viewer update the unread badge through a browser channel. The message uses the existing count in each tab and makes no Supabase request. Server polling still reconciles external changes.
+
 ## 2026-12-04 — Restore notification views when coming back
 
 - The same-tab notifications snapshot now keeps the filter, hydrated pages and the viewport anchor along with its HTML. The stored position is applied when styles are ready, and the controller adopts the existing cards after the same viewer's session is restored.

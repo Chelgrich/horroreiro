@@ -534,6 +534,10 @@ let notificationsUnreadCount = 0;
 let notificationsUnreadUserId = '';
 let notificationsUnreadRefreshPromise = null;
 let notificationsUnreadFetchedAt = 0;
+let notificationsUnreadRequestedAt = 0;
+const notificationsUnreadChannel = typeof BroadcastChannel === 'function'
+  ? new BroadcastChannel('horroreiro-notifications-unread')
+  : null;
 let areNotificationsUnavailable = false;
 let isNotificationTestRunning = false;
 let isAdmin = false;
@@ -7810,6 +7814,9 @@ async function loadAccountHeaderController() {
     onImportFileChange: handleLetterboxdRatingsFileChange,
     onImportPickerCancel: () => showAppMessage('Файл не выбран. Импорт Letterboxd не запускался.', 'info', true)
   });
+  if (notificationsUnreadChannel) {
+    notificationsUnreadChannel.onmessage = event => applyNotificationsUnreadChange(event.data);
+  }
 }
 
 function closeAuthPopoverMenu() {
@@ -16812,7 +16819,29 @@ function resetNotificationsUnreadCount() {
   notificationsUnreadCount = 0;
   notificationsUnreadUserId = '';
   notificationsUnreadFetchedAt = 0;
+  notificationsUnreadRequestedAt = 0;
   notificationsUnreadRefreshPromise = null;
+}
+
+function applyNotificationsUnreadChange(change) {
+  const { userId, all, confirmedAt } = change || {};
+  if (!userId || userId !== currentUser?.id || !shouldUseAuthenticatedUi() ||
+      typeof all !== 'boolean' || !Number.isFinite(confirmedAt) || confirmedAt < notificationsUnreadRequestedAt) return;
+
+  if (!all && (notificationsUnreadUserId !== userId || !notificationsUnreadFetchedAt)) return;
+  notificationsUnreadRefreshPromise = null;
+  notificationsUnreadCount = all ? 0 : Math.max(0, notificationsUnreadCount - 1);
+  if (all) {
+    notificationsUnreadUserId = userId;
+    notificationsUnreadFetchedAt = confirmedAt;
+  }
+  accountHeaderController.syncBadge(notificationsUnreadCount);
+}
+
+function publishNotificationsUnreadChange(userId, { all = false } = {}) {
+  const change = { userId, all, confirmedAt: Date.now() };
+  applyNotificationsUnreadChange(change);
+  notificationsUnreadChannel?.postMessage(change);
 }
 
 async function refreshNotificationsUnreadCount({ force = false } = {}) {
@@ -16838,6 +16867,7 @@ async function refreshNotificationsUnreadCount({ force = false } = {}) {
   }
 
   notificationsUnreadUserId = currentUserId;
+  notificationsUnreadRequestedAt = Date.now();
   const fetchCount = async () => supabaseClient
     .from('notification_deliveries')
     .select('event_id', { count: 'exact', head: true })
@@ -16914,26 +16944,7 @@ function getNotificationsPageControllerContext() {
       areNotificationsUnavailable = Boolean(value);
     },
     refreshNotificationsUnreadCount,
-    setNotificationsUnreadCount: (count, options = {}) => {
-      notificationsUnreadRefreshPromise = null;
-      notificationsUnreadCount = Math.max(0, Number(count || 0));
-
-      if (Object.prototype.hasOwnProperty.call(options, 'userId')) {
-        notificationsUnreadUserId = String(options.userId || '');
-      }
-
-      if (Object.prototype.hasOwnProperty.call(options, 'fetchedAt')) {
-        notificationsUnreadFetchedAt = Number(options.fetchedAt || 0);
-      }
-
-      accountHeaderController.syncBadge(notificationsUnreadCount);
-    },
-    decrementNotificationsUnreadCount: (amount = 1) => {
-      notificationsUnreadRefreshPromise = null;
-      const numericAmount = Math.max(0, Number(amount || 0));
-      notificationsUnreadCount = Math.max(0, notificationsUnreadCount - numericAmount);
-      accountHeaderController.syncBadge(notificationsUnreadCount);
-    }
+    publishNotificationsUnreadChange
   };
 }
 
