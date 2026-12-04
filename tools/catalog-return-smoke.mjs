@@ -143,6 +143,14 @@ assert.equal(firstPageStates.at(-1), firstPage);
 resolveRemainder({ data: lastPage, error: null });
 assert.deepEqual((await combinedSplit).data, [...firstPage, ...lastPage]);
 
+ranges.length = 0;
+const unversionedSplit = await splitScope.fetchCatalogIndexWithFirstPage(
+  createSplitQuery, null, rows => firstPageStates.push(rows)
+);
+assert.deepEqual(ranges, [[0, 39]], 'An unversioned first page must not be joined to a separately read remainder');
+assert.equal(firstPageStates.at(-1), firstPage, 'An unversioned first page can still be displayed');
+assert.equal(unversionedSplit.data, null, 'The complete index must be loaded separately');
+
 // Cold date-sorted data should settle while the rating request is still outstanding.
 let completeStats;
 let statsReads = 0;
@@ -160,18 +168,23 @@ const revisionEvents = [];
 let revisionResponse = { data: { movie_index: 'first', ratings: 'rating-1', reviews: 'review-1' } };
 let firstPageResponse = null;
 let firstPageReads = 0;
+let firstPageTimeout;
+let shouldTimeOutFirstPage = false;
 const sharedWrites = [];
 const initialLoadSandbox = vm.createContext({
   container: { querySelector: () => null }, moviesLoadedSuccessfully: false, shouldFadeCatalogAfterSkeleton: false,
   currentUser: null, catalogMovieIndexRevision: null, AbortController,
   setTimeout(callback, ms) {
-    if (ms === 2400) return setTimeout(callback, ms);
+    if (ms === 2400) return firstPageTimeout = callback;
     assert.equal(ms, 1200);
     assert.equal(revisionTimeout, undefined);
     return revisionTimeout = callback;
   },
   clearTimeout(callback) {
-    if (callback !== revisionTimeout && typeof callback !== 'function') return clearTimeout(callback);
+    if (callback === firstPageTimeout) {
+      firstPageTimeout = undefined;
+      return;
+    }
     assert.equal(callback, revisionTimeout);
     revisionTimeout = undefined;
   },
@@ -200,7 +213,13 @@ const initialLoadSandbox = vm.createContext({
     if (name === 'get_catalog_first_page') {
       assert.equal(options.get, true);
       firstPageReads += 1;
-      return { retry: () => ({ abortSignal: () => Promise.resolve({ data: firstPageResponse }) }) };
+      return { retry: () => ({ abortSignal: async signal => {
+        if (shouldTimeOutFirstPage) {
+          firstPageTimeout();
+          return { error: signal.reason };
+        }
+        return { data: firstPageResponse };
+      } }) };
     }
     assert.equal(name, 'get_catalog_revisions');
     assert.equal(options.get, true);
@@ -344,8 +363,14 @@ assert.equal(firstPageStates.at(-1), firstPage);
 assert.equal(combinedLoad.revisions.ratings, 'rating-3');
 
 firstPageResponse = null;
-await initialLoadSandbox.reloadCatalogData({ onFirstPage() {}, deferRatingStats: true, deferReviewSummary: true });
-assert.equal(revisionReads.length, firstPageReadCount + 1, 'An unavailable combined RPC uses the regular revision check');
+shouldTimeOutFirstPage = true;
+const coldTimeout = await initialLoadSandbox.reloadCatalogData({
+  onFirstPage() {}, deferRatingStats: true, deferReviewSummary: true
+});
+assert.equal(revisionReads.length, firstPageReadCount, 'A cold first-page timeout must not gate the preview on revisions');
+assert.equal(coldTimeout.revisions, null);
+assert.equal(movieReads.at(-1), null);
+shouldTimeOutFirstPage = false;
 
 revisionResponse = { data: { movie_index: cachedIndex.revision, ratings: 'rating-4', reviews: 'review-4' } };
 const sharedLoadOptions = {

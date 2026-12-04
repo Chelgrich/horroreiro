@@ -11507,8 +11507,11 @@ async function readCatalogLoadData({
   const canReuseSharedIndex = Boolean(sharedIndex &&
     (sharedRevisions?.movie_index === sharedIndex.revision || canAdvanceSharedIndex));
   const firstPageSnapshot = useFirstPage && !canReuseSharedIndex ? await readCatalogFirstPage() : null;
-  // The combined response captures the rows and all versions in one SQL snapshot.
-  const revisions = firstPageSnapshot ?? await (catalogRevisionsRequest ?? readCatalogRevisions(previousRevision));
+  // A cold first-page failure starts the bounded movie read without waiting for revisions.
+  const isColdFirstPage = useFirstPage && !sharedIndex && !catalogRevisionsRequest;
+  const revisions = firstPageSnapshot ?? (isColdFirstPage
+    ? null
+    : await (catalogRevisionsRequest ?? readCatalogRevisions(previousRevision)));
   return {
     sharedIndex: canReuseSharedIndex ? sharedIndex : null,
     sharedLinkRows: sharedLinksMatchIndex ? sharedLinks.rows : [],

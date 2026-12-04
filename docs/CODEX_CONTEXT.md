@@ -284,7 +284,7 @@ The full catalog index excludes external links. After each render, the catalog r
 
 On a new tab, the browser checks the shared public rating and review summaries after reading them from Cache Storage. The existing catalog revision response confirms each entry independently. A revision is captured before a complete paginated read, so checking it after the browser has fetched that entry confirms the read stayed within the same revision. The two queries use the public Supabase role. Cache misses keep the existing loading order for rating and review filters.
 
-`readCatalogLoadData()` checks the shared cache and starts the anonymous first-page or revision request during session restoration on a new catalog document. Applying rows, choosing posters and starting viewer-scoped reads wait for the established viewer and profile. On the catalog, the profile also unblocks rendering while follow data and editor permission checks are pending. Confirmed editor access updates the account header and mounted card actions. A restored snapshot can show its posters before those controls become visible. The same-tab path still revalidates the restored snapshot.
+`readCatalogLoadData()` checks the shared cache and starts the anonymous first-page or revision request during session restoration on a new catalog document. If the combined first-page read fails without a cached index, startup goes straight to the bounded movie query. A separate complete read supplies the index without merging unversioned ranges or publishing them to the shared cache. Applying rows, choosing posters and starting viewer-scoped reads wait for the established viewer and profile. On the catalog, the profile also unblocks rendering while follow data and editor permission checks are pending. Confirmed editor access updates the account header and mounted card actions. A restored snapshot can show its posters before those controls become visible. The same-tab path still revalidates the restored snapshot.
 
 The personal data layer reads ratings and watchlist rows in ID batches for the current catalog page. Confirmed rows and confirmed absences are reusable during navigation in the same tab. Watched filters require the complete rating collection, and watchlist filters need both full collections since a rated film is excluded from the visible watchlist. Filter counts and pagination wait for the required reads. Session snapshots retain the collection completeness flags for same-viewer restoration. Background revalidation refreshes the applicable scope.
 
@@ -360,9 +360,11 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Completed. Reuse fresh public movie, gallery and rating data from the server HTML on the first interactive render. A signed-in viewer reads only their own rating and watchlist state.
-2. Completed. Revalidate current-build CSS with ETags and return a bodyless `304` on matching requests.
-3. Completed. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
+1. Load profile follows on pages that show them. Reuse the list read on the following page and fetch one target's status on an individual profile.
+2. Reuse the saved poster preference for the same catalog viewer while the live profile loads. Check whether it changed and preserve the mounted image until its replacement is decoded.
+3. Load ordinary catalog pages in 40-row windows with an exact total. Request the complete index when required by search, filters or sorting.
+4. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
+5. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
 
 Completed performance priorities:
 
@@ -370,6 +372,10 @@ Completed performance priorities:
 2. Completed. `catalog-return-cache.js` stores the compact public index in one origin-scoped Cache Storage entry. A new tab validates the revision before reuse. Viewer ratings and lists stay scoped to their session.
 3. Completed. Preload `app.js` and the Supabase SDK from the release hint in the document so they download alongside configuration and CSS. The loader preserves script execution order.
 4. Completed. Start editor recommendation diagnostics after the summary is visible or when the block opens. Fetch the counts and review inputs from one server-only SQL snapshot.
+5. Completed. Reuse fresh public movie, gallery and rating data from the server HTML on the first interactive render. A signed-in viewer reads only their own rating and watchlist state.
+6. Completed. Revalidate current-build CSS with ETags and return a bodyless `304` on matching requests.
+7. Completed. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
+8. Completed. Fall straight back to the first 40 movies when the combined RPC times out on a cold open.
 
 Earlier optimization work:
 
