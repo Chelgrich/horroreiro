@@ -66,7 +66,7 @@ Client movie select profiles:
 - `MOVIE_EDITOR_SELECT`: admin movie add/edit modal payload.
 - `MOVIE_LETTERBOXD_IMPORT_MATCH_SELECT`: compact Letterboxd import matching index (`id`, labels/year, `letterboxd_url`, `letterboxd_short_url`); use this instead of loading the full catalog for ratings import.
 - `MOVIE_USER_PAGE_CARD_SELECT`: notification new-movie digest cards. The profile preview RPC returns the same compact movie projection.
-- `MOVIE_NOTIFICATION_LINK_SELECT`: lightweight movie links in non-digest notifications.
+- The notification page RPC returns lightweight movie links for regular events and poster fields for digest movies.
 - `MOVIE_SIMILAR_CARD_SELECT`: movie detail manual similar cards; use this instead of full catalog payload when only similar-card fields are needed.
 
 Automatic related movies:
@@ -237,7 +237,7 @@ Notification types include:
 Rules:
 
 - Account menu/header unread badge reads notification deliveries.
-- `get_notifications_start()` is a read-only security-invoker RPC for authenticated viewers. It returns 24 complete events and a compact index of the most recent 80 deliveries, scoped to `auth.uid()` and existing RLS. The client uses the index for counters, filters and stable paging, and fetches additional event rows by ID. Install `tools/notifications-start.sql` before the client release.
+- `get_notifications_start()` and `get_notification_items(p_event_ids uuid[])` are read-only security-invoker RPCs scoped to `auth.uid()` and existing RLS. Startup returns 24 events and a compact index of the most recent 80 deliveries. The same item read serves pagination and live refresh. It deduplicates movie and discussion data inside each response, includes poster URLs only for digest cards, limits excerpts to 320 characters and omits text marked as hidden or deleted. Install `tools/notifications-start.sql` after the catalog poster projection and before the client release.
 - Followed activity is configurable per followed profile.
 - Notifications should avoid nested link conflicts; marking read is interaction/dwell based rather than blind click on card.
 

@@ -647,6 +647,7 @@ async function checkStaticGuards() {
   const pageWarmStartJs = await readText('page-warm-start.js');
   const moviePageCss = await readText('movie-page.css');
   const notificationsPageJs = await readText('notifications-page.js');
+  const notificationsStartSql = await readText('tools/notifications-start.sql');
   const profileDataActionsJs = await readText('profile-data-actions.js');
   const profileFollowActionsJs = await readText('profile-follow-actions.js');
   const profileSettingsActionsJs = await readText('profile-settings-actions.js');
@@ -690,13 +691,13 @@ async function checkStaticGuards() {
     'app.js: public movie detail select and admin movie editor select must stay split'
   );
   assert(
-    appJs.includes('const MOVIE_NOTIFICATION_LINK_SELECT = `') &&
-      appJs.includes('movieNotificationLinkSelect: MOVIE_NOTIFICATION_LINK_SELECT') &&
-      notificationsPageJs.includes('movieNotificationLinkSelect =') &&
-      notificationsPageJs.includes('fetchMoviesByIdsWithSelect(notificationMovieIds, movieNotificationLinkSelect || movieUserPageCardSelect)') &&
-      notificationsPageJs.includes('fetchMoviesByIdsWithSelect(digestMovieIds, movieUserPageCardSelect)') &&
-      notificationsPageJs.includes('await ensurePreferredPosterImagesForMovies(digestMovies)'),
-    'notifications-page.js: notification link movies must use a skinny select separate from digest cards'
+    notificationsPageJs.includes("rpc('get_notification_items'") &&
+      !notificationsPageJs.includes('fetchMoviesByIdsWithSelect') &&
+      !notificationsPageJs.includes(".from('movie_comments')") &&
+      !notificationsPageJs.includes(".from('movie_reviews')") &&
+      notificationsStartSql.includes('case when ids.has_poster') &&
+      notificationsStartSql.includes('public.russian_poster_url(m)'),
+    'notifications-page.js: page data includes compact movie links, digest posters and discussion previews'
   );
   assert(
     appJs.includes('const PEOPLE_PUBLIC_SELECT = `') &&

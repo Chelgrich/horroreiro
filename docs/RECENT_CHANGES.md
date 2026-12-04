@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-04 — Return movie data and excerpts with notification pages
+
+- Both the first page and later reads by event ID return compact film links, digest cards with their preferred-poster alternatives, and discussion excerpts. The page no longer makes separate reads for these fields, and still reuses public actor profiles.
+- Excerpts are limited to 320 characters. Spoiler, profanity and deleted-comment markers travel without the underlying text. Install the updated `tools/notifications-start.sql` before releasing the client.
+
 ## 2026-12-04 — Page notification cards in groups of 24
 
 - The first read returns card data for 24 notifications and a compact index of the existing 80-event window. Counts and filters use the whole index, including categories absent from the first page. Scroll loads only missing cards in the active filter. Existing cards stay mounted when the next page arrives.

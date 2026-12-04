@@ -487,9 +487,11 @@ try {
       await readyProfile.promise;
     },
     escapeHtml: String, buildFollowingPageUrl: () => '/following',
-    fetchPublicProfilesByIds: async () => [], fetchMoviesByIdsWithSelect: async () => [],
+    fetchPublicProfilesByIds: async () => [],
     formatShortDateTime: () => '', getUserPageAvatarLetter: () => '?',
     getPublicProfileDisplayName: () => 'Viewer', getPublicProfileAvatarUrl: () => '',
+    buildMoviePageUrl: () => '/movie/film', getMovieReviewAnchorId: id => `review-${id}`,
+    getMovieContentWarningCoverText: () => 'Protected excerpt',
     isNotificationsUnavailableError(error) { throw error; },
     bindUserPageRailControls() {}, refreshNotificationsUnreadCount() {}
   });
@@ -500,10 +502,22 @@ try {
     created_at: new Date(880000 - i * 1000).toISOString(),
     notification_events: { type: i < 24 ? 'review_liked' : 'comment_reply' }
   }));
-  readResults.get('get_notifications_start').resolve({ data: { index, rows: index.slice(0, 24) }, error: null });
+  const rows = index.slice(0, 24).map((row, i) => ({
+    ...row, notification_events: { ...row.notification_events, movie_id: 'film', entity_id: i ? 'review' : 'spoiler' }
+  }));
+  readResults.get('get_notifications_start').resolve({ data: {
+    index, rows, movies: [{ id: 'film', title: 'Film from the page' }],
+    reviews: [{ id: 'review', review_text: 'Excerpt from the page' },
+      { id: 'spoiler', contains_spoilers: true, review_text: null }],
+    comments: []
+  }, error: null });
   await new Promise(resolve => setImmediate(resolve));
   assert.match(page.innerHTML, /notifications-page-list/, 'Feed renders while profile and preferences are pending');
   assert.equal((page.innerHTML.match(/data-notification-event-id=/g) || []).length, 24);
+  assert.match(page.innerHTML, /Film from the page/);
+  assert.match(page.innerHTML, /\/movie\/film#review-review[^]*Excerpt from the page/);
+  assert.match(page.innerHTML, /Protected excerpt/);
+  assert.deepEqual(notificationReads, ['notification_preferences', 'get_notifications_start']);
   assert.match(page.innerHTML, /data-notification-filter="replies"[^>]*>\s*Ответы\s*<span>56<\/span>/);
   assert.match(page.innerHTML, /aria-busy="true"/, 'Preferences stay pending until confirmed');
   const feedHtml = page.innerHTML;

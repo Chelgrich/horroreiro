@@ -2,7 +2,6 @@ const NOTIFICATIONS_HISTORY_LIMIT = 80;
 const NOTIFICATIONS_PAGE_SIZE = 24;
 const NOTIFICATION_DELIVERY_SELECT = 'event_id, read_at, created_at';
 const NOTIFICATION_INDEX_SELECT = 'notification_events (type, created_at)';
-const NOTIFICATION_EVENT_SELECT = 'notification_events (id, type, actor_id, movie_id, entity_type, entity_id, payload, created_at)';
 const NOTIFICATION_READ_DWELL_MS = 1300;
 const NOTIFICATION_READ_VISIBILITY_RATIO = 0.7;
 const NOTIFICATION_CONTEXT_SNIPPET_LABELS = {
@@ -56,13 +55,7 @@ export function createNotificationsPageController(context = {}) {
     getPublicProfileAvatarUrl,
     getPublicProfileHandle,
     fetchPublicProfilesByIds,
-    fetchMoviesByIdsWithSelect,
-    ensurePreferredPosterImagesForMovies,
-    movieUserPageCardSelect = '',
-    movieNotificationLinkSelect = '',
     getManualSimilarMovieLabel,
-    normalizeMovieReviewText,
-    normalizeMovieCommentText,
     getMovieContentWarningCoverText,
     getMovieReviewAnchorId,
     getMovieCommentAnchorId,
@@ -71,7 +64,6 @@ export function createNotificationsPageController(context = {}) {
     bindUserPageRailControls,
     runConfirmedAction,
     isNotificationsUnavailableError,
-    isMovieCommentsTableUnavailableError,
     setNotificationsUnavailable,
     refreshNotificationsUnreadCount,
     setNotificationsUnreadCount,
@@ -83,7 +75,6 @@ export function createNotificationsPageController(context = {}) {
   let visibleLimit = NOTIFICATIONS_PAGE_SIZE;
   let nextPageObserver = null;
   let didFailNextPage = false;
-  let areMovieCommentsAvailable = true;
   let notificationsPageFilter = 'all';
   let isNotificationsPageMarkingAllRead = false;
   let isNotificationsPageClearingAll = false;
@@ -161,86 +152,6 @@ export function createNotificationsPageController(context = {}) {
     )];
   }
 
-  function getNotificationReviewSnippetIds(items = []) {
-    const reviewIds = new Set();
-
-    (Array.isArray(items) ? items : []).forEach(item => {
-      if ((item.type === 'review_liked' || item.type === 'followed_review') && item.entityId) {
-        reviewIds.add(String(item.entityId));
-      }
-    });
-
-    return [...reviewIds];
-  }
-
-  function getNotificationCommentSnippetIds(items = []) {
-    const commentIds = new Set();
-
-    (Array.isArray(items) ? items : []).forEach(item => {
-      if (
-        (item.type === 'comment_liked' || item.type === 'comment_reply' || item.type === 'review_comment') &&
-        item.entityId
-      ) {
-        commentIds.add(String(item.entityId));
-      }
-    });
-
-    return [...commentIds];
-  }
-
-  async function fetchNotificationReviewSnippets(reviewIds = []) {
-    const normalizedReviewIds = [...new Set(
-      (Array.isArray(reviewIds) ? reviewIds : [])
-        .map(reviewId => String(reviewId || '').trim())
-        .filter(Boolean)
-    )];
-
-    if (!normalizedReviewIds.length) {
-      return [];
-    }
-
-    const { data, error } = await supabaseClient
-      .from('movie_reviews')
-      .select('id, movie_id, review_text, contains_spoilers, contains_profanity')
-      .in('id', normalizedReviewIds);
-
-    if (error) {
-      console.warn('Ошибка загрузки фрагментов рецензий для уведомлений:', error);
-      return [];
-    }
-
-    return data || [];
-  }
-
-  async function fetchNotificationCommentSnippets(commentIds = []) {
-    const normalizedCommentIds = [...new Set(
-      (Array.isArray(commentIds) ? commentIds : [])
-        .map(commentId => String(commentId || '').trim())
-        .filter(Boolean)
-    )];
-
-    if (!normalizedCommentIds.length || !areMovieCommentsAvailable) {
-      return [];
-    }
-
-    const { data, error } = await supabaseClient
-      .from('movie_comments')
-      .select('id, movie_id, comment_text, contains_spoilers, contains_profanity, is_deleted')
-      .in('id', normalizedCommentIds);
-
-    if (error) {
-      if (isMovieCommentsTableUnavailableError(error)) {
-        areMovieCommentsAvailable = false;
-      }
-
-      console.warn('Ошибка загрузки фрагментов комментариев для уведомлений:', error);
-      return [];
-    }
-
-    areMovieCommentsAvailable = true;
-    return data || [];
-  }
-
   function normalizeNotificationRow(row) {
     const event = Array.isArray(row?.notification_events)
       ? row.notification_events[0]
@@ -256,7 +167,6 @@ export function createNotificationsPageController(context = {}) {
       type: String(event.type || '').trim(),
       actorId: String(event.actor_id || '').trim(),
       movieId: String(event.movie_id || '').trim(),
-      entityType: String(event.entity_type || '').trim(),
       entityId: String(event.entity_id || '').trim(),
       payload: event.payload && typeof event.payload === 'object' ? event.payload : {},
       createdAt: event.created_at,
@@ -265,19 +175,36 @@ export function createNotificationsPageController(context = {}) {
     };
   }
 
-  async function fetchNotificationsPageRows(actor, { eventIds, metadataOnly = false } = {}) {
-    let query = supabaseClient
+  async function fetchNotificationIndex(actor) {
+    const { data, error } = await supabaseClient
       .from('notification_deliveries')
-      .select(`${NOTIFICATION_DELIVERY_SELECT}, ${metadataOnly ? NOTIFICATION_INDEX_SELECT : NOTIFICATION_EVENT_SELECT}`)
+      .select(`${NOTIFICATION_DELIVERY_SELECT}, ${NOTIFICATION_INDEX_SELECT}`)
       .eq('recipient_id', actor.id)
       .order('created_at', { ascending: false })
       .order('event_id', { ascending: true })
       .limit(NOTIFICATIONS_HISTORY_LIMIT);
-    if (eventIds) query = query.in('event_id', eventIds);
-    const { data, error } = await query;
     if (error) throw error;
 
     return (data || []).map(normalizeNotificationRow).filter(Boolean);
+  }
+
+  function readNotificationItems({ rows, movies, reviews, comments }) {
+    const moviesById = new Map(movies.map(movie => [String(movie.id), movie]));
+    const reviewsById = new Map(reviews.map(review => [String(review.id), review]));
+    const commentsById = new Map(comments.map(comment => [String(comment.id), comment]));
+    return rows.map(normalizeNotificationRow).filter(Boolean).map(item => ({
+      ...item,
+      movie: moviesById.get(item.movieId),
+      reviewSnippet: reviewsById.get(item.entityId),
+      commentSnippet: commentsById.get(item.entityId),
+      digestMovies: getNotificationMovieIdsFromPayload(item.payload).map(id => moviesById.get(id)).filter(Boolean)
+    }));
+  }
+
+  async function fetchNotificationItems(eventIds) {
+    const { data, error } = await supabaseClient.rpc('get_notification_items', { p_event_ids: eventIds }, { get: true });
+    if (error) throw error;
+    return readNotificationItems(data);
   }
 
   async function fetchNotificationsStart() {
@@ -285,7 +212,7 @@ export function createNotificationsPageController(context = {}) {
     if (error) throw error;
     return {
       index: sortNotificationItems(data.index.map(normalizeNotificationRow).filter(Boolean)),
-      rows: data.rows.map(normalizeNotificationRow).filter(Boolean)
+      rows: readNotificationItems(data)
     };
   }
 
@@ -336,54 +263,19 @@ export function createNotificationsPageController(context = {}) {
     return { ...NOTIFICATIONS_DEFAULT_PREFERENCES };
   }
 
-  async function hydrateNotificationItems(notificationRows, waitForProfile) {
+  async function hydrateNotificationActors(notificationRows, waitForProfile) {
     if (!notificationRows.length) return [];
     const actorIds = [...new Set(
       notificationRows
         .map(item => item.actorId)
         .filter(Boolean)
     )];
-    const notificationMovieIds = [...new Set(
-      notificationRows
-        .map(item => String(item.movieId || '').trim())
-        .filter(Boolean)
-    )];
-    const digestMovieIds = [...new Set(
-      notificationRows
-        .flatMap(item => getNotificationMovieIdsFromPayload(item.payload))
-        .map(movieId => String(movieId || '').trim())
-        .filter(Boolean)
-    )];
-    const reviewSnippetIds = getNotificationReviewSnippetIds(notificationRows);
-    const commentSnippetIds = getNotificationCommentSnippetIds(notificationRows);
-    const [profiles, notificationMovies, digestMovies, reviewSnippets, commentSnippets] = await Promise.all([
+    const [profiles] = await Promise.all([
       fetchPublicProfilesByIds(actorIds),
-      fetchMoviesByIdsWithSelect(notificationMovieIds, movieNotificationLinkSelect || movieUserPageCardSelect),
-      fetchMoviesByIdsWithSelect(digestMovieIds, movieUserPageCardSelect),
-      fetchNotificationReviewSnippets(reviewSnippetIds),
-      fetchNotificationCommentSnippets(commentSnippetIds)
+      waitForProfile && notificationRows.some(item => item.digestMovies.length) ? waitForProfile() : null
     ]);
-    if (digestMovies.length) {
-      if (waitForProfile) await waitForProfile();
-      await ensurePreferredPosterImagesForMovies(digestMovies);
-    }
     const profilesById = new Map((profiles || []).map(profile => [String(profile.id), profile]));
-    const notificationMoviesById = new Map((notificationMovies || []).map(movie => [String(movie.id), movie]));
-    const digestMoviesById = new Map((digestMovies || []).map(movie => [String(movie.id), movie]));
-    const reviewSnippetsById = new Map((reviewSnippets || []).map(review => [String(review.id), review]));
-    const commentSnippetsById = new Map((commentSnippets || []).map(comment => [String(comment.id), comment]));
-
-    return notificationRows
-      .map(item => ({
-        ...item,
-        actor: item.actorId ? profilesById.get(item.actorId) : null,
-        movie: item.movieId ? notificationMoviesById.get(item.movieId) : null,
-        reviewSnippet: item.entityId ? reviewSnippetsById.get(item.entityId) : null,
-        commentSnippet: item.entityId ? commentSnippetsById.get(item.entityId) : null,
-        digestMovies: getNotificationMovieIdsFromPayload(item.payload)
-          .map(movieId => digestMoviesById.get(movieId))
-          .filter(Boolean)
-      }));
+    return notificationRows.map(item => ({ ...item, actor: profilesById.get(item.actorId) }));
   }
 
   function sortNotificationItems(items) {
@@ -552,11 +444,7 @@ export function createNotificationsPageController(context = {}) {
       return getMovieContentWarningCoverText(source, label);
     }
 
-    const rawText = contextKind === 'review'
-      ? normalizeMovieReviewText(source.review_text || '')
-      : normalizeMovieCommentText(source.comment_text || '');
-
-    return rawText.replace(/\s+/g, ' ').trim();
+    return (contextKind === 'review' ? source.review_text : source.comment_text) || '';
   }
 
   function getNotificationContextAnchorId(source, contextKind) {
@@ -1586,10 +1474,10 @@ export function createNotificationsPageController(context = {}) {
     const ids = getMissingVisibleIds();
     if (!ids.length) return;
     didFailNextPage = false;
-    return runFeedRequest(async (actor, isCurrent) => {
-      const rows = await fetchNotificationsPageRows(actor, { eventIds: ids });
+    return runFeedRequest(async (_actor, isCurrent) => {
+      const rows = await fetchNotificationItems(ids);
       if (!isCurrent()) return;
-      const items = await hydrateNotificationItems(rows);
+      const items = await hydrateNotificationActors(rows);
       if (!isCurrent()) return;
       const previous = notificationsPageItems;
       const missing = new Set(ids);
@@ -1614,14 +1502,14 @@ export function createNotificationsPageController(context = {}) {
     }
 
     loadNotificationPreferences();
-    return runFeedRequest(async (actor, isCurrent) => {
+    return runFeedRequest(async (_actor, isCurrent) => {
       const { index, rows } = await fetchNotificationsStart();
       if (!isCurrent()) return;
       const needed = getMissingVisibleIds(index, rows);
       const visibleIds = new Set(getFilteredNotificationIndex(index).slice(0, visibleLimit).map(entry => entry.id));
-      const extraRows = needed.length ? await fetchNotificationsPageRows(actor, { eventIds: needed }) : [];
+      const extraRows = needed.length ? await fetchNotificationItems(needed) : [];
       if (!isCurrent()) return;
-      const items = await hydrateNotificationItems([...rows.filter(row => visibleIds.has(row.id)), ...extraRows], waitForProfile);
+      const items = await hydrateNotificationActors([...rows.filter(row => visibleIds.has(row.id)), ...extraRows], waitForProfile);
       if (!isCurrent()) return;
       didFailNextPage = false;
       updateNotificationWindow(index, items);
@@ -1662,7 +1550,7 @@ export function createNotificationsPageController(context = {}) {
     if (!viewer || pageRequest || isNotificationsPageMarkingAllRead || isNotificationsPageClearingAll) return;
     if (!hasLoadedFeed) return loadNotificationsPage();
     return runFeedRequest(async (actor, isCurrent) => {
-      const index = sortNotificationItems(await fetchNotificationsPageRows(actor, { metadataOnly: true }));
+      const index = sortNotificationItems(await fetchNotificationIndex(actor));
       if (!isCurrent()) return;
       const previous = notificationsPageItems;
       const newIds = getMissingVisibleIds(index, previous);
@@ -1672,9 +1560,9 @@ export function createNotificationsPageController(context = {}) {
       })) return;
       let items = [];
       if (newIds.length) {
-        const rows = await fetchNotificationsPageRows(actor, { eventIds: newIds });
+        const rows = await fetchNotificationItems(newIds);
         if (!isCurrent()) return;
-        items = await hydrateNotificationItems(rows);
+        items = await hydrateNotificationActors(rows);
         if (!isCurrent()) return;
       }
       updateNotificationWindow(index, [...previous, ...items]);

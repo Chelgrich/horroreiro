@@ -9373,14 +9373,6 @@ function updateLocalWatchlistState(movieId, shouldExist) {
   return `${datePart} в ${timePart}`;
 }
 
-function normalizeMovieReviewText(value) {
-  return String(value || '').trim();
-}
-
-function normalizeMovieCommentText(value) {
-  return String(value || '').trim();
-}
-
 function getMovieReviewAnchorId(reviewId) {
   return `movie-review-${String(reviewId || '').replace(/[^a-zA-Z0-9_-]/g, '')}`;
 }
@@ -10634,13 +10626,6 @@ const MOVIE_USER_PAGE_CARD_SELECT = `
   original_title,
   year,
   poster_url
-`;
-
-const MOVIE_NOTIFICATION_LINK_SELECT = `
-  id,
-  slug,
-  title,
-  year
 `;
 
 const MOVIE_SIMILAR_CARD_SELECT = `
@@ -16909,13 +16894,7 @@ function getNotificationsPageControllerContext() {
     getPublicProfileAvatarUrl,
     getPublicProfileHandle,
     fetchPublicProfilesByIds,
-    fetchMoviesByIdsWithSelect,
-    ensurePreferredPosterImagesForMovies,
-    movieUserPageCardSelect: MOVIE_USER_PAGE_CARD_SELECT,
-    movieNotificationLinkSelect: MOVIE_NOTIFICATION_LINK_SELECT,
     getManualSimilarMovieLabel,
-    normalizeMovieReviewText,
-    normalizeMovieCommentText,
     getMovieContentWarningCoverText,
     getMovieReviewAnchorId,
     getMovieCommentAnchorId,
@@ -16924,7 +16903,6 @@ function getNotificationsPageControllerContext() {
     bindUserPageRailControls,
     runConfirmedAction,
     isNotificationsUnavailableError,
-    isMovieCommentsTableUnavailableError,
     setNotificationsUnavailable: value => {
       areNotificationsUnavailable = Boolean(value);
     },
