@@ -7,6 +7,8 @@ const NOTIFICATION_INDEX_CACHE_KEY = '/notifications-index-v1';
 const NOTIFICATION_INDEX_REVISION_KEY = '/notifications-index-v1/revision';
 const NOTIFICATION_ITEMS_LOCK_NAME = 'horroreiro-notification-items';
 const NOTIFICATION_ITEMS_CACHE_KEY = '/notifications-items-v1';
+const NOTIFICATION_ACTOR_LOCK_NAME = 'horroreiro-notification-actors';
+const NOTIFICATION_ACTOR_CACHE_KEY = '/notifications-actors-v1';
 // The timer callbacks for the same minute can arrive a few seconds apart.
 const NOTIFICATION_FEED_REUSE_MS = 5000;
 const NOTIFICATION_READ_DWELL_MS = 1300;
@@ -312,14 +314,14 @@ export function createNotificationsPageController(context = {}) {
     }));
   }
 
-  function fetchNotificationItems(actor, eventIds) {
+  function fetchSharedNotificationRows(actor, ids, { lockName, cacheKey, readRows, revisionKey }) {
     const acceptAfter = Date.now() - NOTIFICATION_FEED_REUSE_MS;
-    return withNotificationBrowserLock(NOTIFICATION_ITEMS_LOCK_NAME, actor.id, async coordinated => {
+    return withNotificationBrowserLock(lockName, actor.id, async coordinated => {
       if (viewer !== actor) return null;
       const cache = coordinated ? await openSharedNotificationCache() : null;
       const [snapshot, revision] = await Promise.all([
-        readSharedNotificationEntry(cache, NOTIFICATION_ITEMS_CACHE_KEY),
-        readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY)
+        readSharedNotificationEntry(cache, cacheKey),
+        revisionKey ? readSharedNotificationEntry(cache, revisionKey) : null
       ]);
       if (viewer !== actor) return null;
 
@@ -335,19 +337,19 @@ export function createNotificationsPageController(context = {}) {
         }
       }
 
-      const needed = eventIds.filter(id => !byId.has(id));
+      const needed = ids.filter(id => !byId.has(id));
       if (needed.length) {
-        const { data, error } = await supabaseClient.rpc('get_notification_items', { p_event_ids: needed }, { get: true });
-        if (error) throw error;
+        const rows = await readRows(needed);
         if (viewer !== actor) return null;
-        const items = new Map(readNotificationItems(data).map(item => [item.id, item]));
+        const items = new Map((rows || []).map(item => [item.id, item]));
         const fetchedAt = Date.now();
         for (const id of needed) byId.set(id, { id, fetchedAt, item: items.get(id) || null });
 
         if (cache) {
-          if (await readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY) !== revision || viewer !== actor) return null;
+          if (revisionKey && await readSharedNotificationEntry(cache, revisionKey) !== revision) return null;
+          if (viewer !== actor) return null;
           try {
-            await cache.put(NOTIFICATION_ITEMS_CACHE_KEY, new Response(JSON.stringify({
+            await cache.put(cacheKey, new Response(JSON.stringify({
               userId: actor.id, revision, entries: [...byId.values()].slice(-NOTIFICATIONS_HISTORY_LIMIT)
             })));
           } catch {
@@ -355,7 +357,20 @@ export function createNotificationsPageController(context = {}) {
           }
         }
       }
-      return eventIds.map(id => byId.get(id)?.item).filter(Boolean);
+      return ids.map(id => byId.get(id)?.item).filter(Boolean);
+    });
+  }
+
+  function fetchNotificationItems(actor, eventIds) {
+    return fetchSharedNotificationRows(actor, eventIds, {
+      lockName: NOTIFICATION_ITEMS_LOCK_NAME,
+      cacheKey: NOTIFICATION_ITEMS_CACHE_KEY,
+      revisionKey: NOTIFICATION_INDEX_REVISION_KEY,
+      async readRows(ids) {
+        const { data, error } = await supabaseClient.rpc('get_notification_items', { p_event_ids: ids }, { get: true });
+        if (error) throw error;
+        return readNotificationItems(data);
+      }
     });
   }
 
@@ -417,13 +432,20 @@ export function createNotificationsPageController(context = {}) {
 
   async function hydrateNotificationActors(notificationRows, waitForProfile) {
     if (!notificationRows.length) return [];
+    const actor = viewer;
     const actorIds = [...new Set(
       notificationRows
         .map(item => item.actorId)
         .filter(Boolean)
     )];
     const [profiles] = await Promise.all([
-      fetchPublicProfilesByIds(actorIds),
+      fetchPublicProfilesByIds(actorIds, {
+        readMissingProfiles: (ids, readRows) => fetchSharedNotificationRows(actor, ids, {
+          lockName: NOTIFICATION_ACTOR_LOCK_NAME,
+          cacheKey: NOTIFICATION_ACTOR_CACHE_KEY,
+          readRows
+        })
+      }),
       waitForProfile && notificationRows.some(item => item.digestMovies.length) ? waitForProfile() : null
     ]);
     const profilesById = new Map((profiles || []).map(profile => [String(profile.id), profile]));

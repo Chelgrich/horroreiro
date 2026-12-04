@@ -158,7 +158,7 @@ export function createProfileDataActions(context = {}) {
     return profilesById.get(String(profile.id));
   }
 
-  async function fetchPublicProfilesByIds(profileIds = []) {
+  async function fetchPublicProfilesByIds(profileIds = [], { readMissingProfiles } = {}) {
     const client = requireSupabaseClient();
     const normalizedProfileIds = [...new Set(
       (Array.isArray(profileIds) ? profileIds : [])
@@ -172,12 +172,15 @@ export function createProfileDataActions(context = {}) {
 
     const missingIds = normalizedProfileIds.filter(id => !profilesById.has(id));
     if (missingIds.length) {
-      const profiles = await runProfileSelectWithOptionalAvatar(
-        selectColumns => fetchSupabaseIdBatches(missingIds, ids => client
+      const readProfiles = ids => runProfileSelectWithOptionalAvatar(
+        selectColumns => fetchSupabaseIdBatches(ids, batch => client
           .from('profiles')
           .select(selectColumns)
-          .in('id', ids))
+          .in('id', batch))
       );
+      const profiles = readMissingProfiles
+        ? await readMissingProfiles(missingIds, readProfiles)
+        : await readProfiles(missingIds);
       cachePublicProfileRows((profiles || []).map(profile => ({
         ...profile, ...profilesById.get(String(profile.id))
       })));

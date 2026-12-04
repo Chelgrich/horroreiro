@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Share notification author profiles across tabs
+
+- Notification cards reuse the public name, handle and avatar rows for matching author IDs. The lock and short-lived browser cache cover only profiles missing from a tab's existing profile cache. Reads on other pages keep their existing behavior.
+
 ## 2026-12-04 — Share notification card reads across tabs
 
 - Each tab still selects the events needed for its own filter and visible window. The short-lived same-viewer cache reuses items by event ID, and the next RPC requests only the missing IDs. Confirmed read or clear actions invalidate the shared deliveries and card data.

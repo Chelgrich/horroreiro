@@ -16626,8 +16626,8 @@ async function fetchPublicUserProfileByHandle(handle) {
   return (await loadProfileDataActions()).fetchPublicProfileByHandle(handle);
 }
 
-async function fetchPublicProfilesByIds(profileIds = []) {
-  return (await loadProfileDataActions()).fetchPublicProfilesByIds(profileIds);
+async function fetchPublicProfilesByIds(profileIds = [], options) {
+  return (await loadProfileDataActions()).fetchPublicProfilesByIds(profileIds, options);
 }
 
 function getUserPageMovieCardHtml(item, getBadgeHtml = null) {

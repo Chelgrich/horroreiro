@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { createNotificationsPageController } from '../notifications-page.js';
+import { createProfileDataActions } from '../profile-data-actions.js';
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 function functionSource(name) {
@@ -605,22 +606,24 @@ try {
 
   const itemsSource = (await readFile(new URL('../notifications-page.js', import.meta.url), 'utf8'))
     .replace('export function createNotificationsPageController', 'function createNotificationsPageController')
-    .replace('    initNotificationsPage,', '    readItemsForTest: ids => fetchNotificationItems(viewer, ids),\n    initNotificationsPage,');
+    .replace('    initNotificationsPage,',
+      '    readItemsForTest: ids => fetchNotificationItems(viewer, ids),\n    hydrateNotificationActors,\n    initNotificationsPage,');
   const itemsSandbox = vm.createContext({ caches: globalThis.caches, Response });
   vm.runInContext(itemsSource, itemsSandbox);
   const itemReads = [];
   let itemsLock = Promise.resolve();
-  function notificationItemTab(userId) {
+  function notificationItemTab(userId, profileData) {
     const controller = itemsSandbox.createNotificationsPageController({
       getCurrentUser: () => ({ id: userId }), shouldUseAuthenticatedUi: () => true,
       hasWarmStartedPageDom: () => false,
       withNotificationBrowserLock(resource, viewerId, task) {
-        assert.equal(resource, 'horroreiro-notification-items');
+        assert(['horroreiro-notification-items', 'horroreiro-notification-actors'].includes(resource));
         assert.equal(viewerId, userId);
         const request = itemsLock.then(() => task(true));
         itemsLock = request.catch(() => {});
         return request;
       },
+      fetchPublicProfilesByIds: profileData?.fetchPublicProfilesByIds,
       supabaseClient: { async rpc(name, { p_event_ids: ids }, options) {
         assert.equal(name, 'get_notification_items');
         assert.equal(options.get, true);
@@ -651,6 +654,40 @@ try {
   await notificationItemTab('viewer').readItemsForTest(['a']);
   await notificationItemTab('another-viewer').readItemsForTest(['a']);
   assert.deepEqual(itemReads.slice(3), [['viewer', 'a'], ['another-viewer', 'a']]);
+
+  const authorReads = [];
+  function notificationProfileData() {
+    return createProfileDataActions({
+      fetchSupabaseIdBatches: (ids, readBatch) => readBatch(ids),
+      throwIfSupabaseError(error) { throw error; },
+      supabaseClient: { from: table => ({ select: columns => ({
+        async in(key, ids) {
+          assert.equal(table, 'profiles');
+          assert.equal(columns, 'id, display_name, default_display_name, avatar_url');
+          assert.equal(key, 'id');
+          authorReads.push(...ids);
+          return { data: ids.map(id => ({
+            id, display_name: 'Author', default_display_name: 'author', avatar_url: 'https://example.test/author.png'
+          })) };
+        }
+      }) }) }
+    });
+  }
+  const firstProfileData = notificationProfileData();
+  const secondProfileData = notificationProfileData();
+  const firstAuthorTab = notificationItemTab('viewer', firstProfileData);
+  const secondAuthorTab = notificationItemTab('viewer', secondProfileData);
+  const notificationRows = [{ actorId: 'public-author' }];
+  const hydrated = await Promise.all([firstAuthorTab.hydrateNotificationActors(notificationRows),
+    secondAuthorTab.hydrateNotificationActors(notificationRows)]);
+  assert.deepEqual(authorReads, ['public-author']);
+  assert(hydrated.every(([item]) => item.actor.display_name === 'Author' &&
+    item.actor.avatar_url === 'https://example.test/author.png'));
+  secondProfileData.cachePublicProfileRows([{ id: 'public-author', display_name: 'Current author' }]);
+  const [updated] = await secondAuthorTab.hydrateNotificationActors(notificationRows);
+  assert.equal(updated.actor.display_name, 'Current author', 'A shared response never replaces the tab’s profile cache');
+  await notificationItemTab('another-viewer', notificationProfileData()).hydrateNotificationActors(notificationRows);
+  assert.deepEqual(authorReads, ['public-author', 'public-author']);
 } finally {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;
