@@ -2677,6 +2677,10 @@ a[data-current-page-link="true"]{
   padding-top: 10px;
 }
 
+#movies:not(.can-edit-catalog) .movie-card-actions {
+  display: none;
+}
+
 .mobile-rating-modal{
   position: fixed;
   inset: 0;

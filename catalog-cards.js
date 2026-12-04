@@ -30,6 +30,21 @@ export function createCatalogCardController(context = {}) {
   } = context;
 
   const userRatingControlsHtmlCache = new Map();
+  const adminActionsHtml = `
+    <div class="movie-card-actions">
+      <button type="button" class="edit-movie-btn">Редактировать</button>
+      <button type="button" class="delete-movie-btn secondary-button">Удалить</button>
+    </div>
+  `;
+
+  function syncMovieCardAdminActions(card) {
+    const actions = card.querySelector('.movie-card-actions');
+    if (getIsAdmin()) {
+      if (!actions) card.insertAdjacentHTML('beforeend', adminActionsHtml);
+    } else {
+      actions?.remove();
+    }
+  }
 
   function hasCurrentUser() {
     return Boolean(getHasCurrentUser());
@@ -417,12 +432,7 @@ export function createCatalogCardController(context = {}) {
         ${userRatingControlsHtml}
       </div>
 
-      ${getIsAdmin() ? `
-        <div class="movie-card-actions">
-          <button type="button" class="edit-movie-btn">Редактировать</button>
-          <button type="button" class="delete-movie-btn secondary-button">Удалить</button>
-        </div>
-      ` : ''}
+      ${getIsAdmin() ? adminActionsHtml : ''}
     `;
 
     const posterImage = card.querySelector('.movie-poster');
@@ -436,6 +446,7 @@ export function createCatalogCardController(context = {}) {
   return {
     createMovieCardRenderContext,
     createMovieCard,
+    syncMovieCardAdminActions,
     updateMovieCardRating,
     updateMovieCardPoster,
     updateMovieCardLinks,

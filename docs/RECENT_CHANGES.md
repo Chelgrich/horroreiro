@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Show catalog posters during editor permission checks
+
+- Start catalog rendering as soon as the viewer profile and poster preference are available. Follows and the existing MFA-gated admin check can finish in parallel. Once the check succeeds, update the header and card action slots in place, keeping the poster elements mounted. Restored card controls stay hidden until the current session is confirmed.
+
 ## 2026-12-04 — Start public catalog reads during account header setup
 
 - Start the anonymous first-page or catalog revision read while the browser restores the session and updates the account header. Catalog rendering reuses the pending response after the viewer and poster preference are known. Shared and same-tab cache validation keep their existing version checks.

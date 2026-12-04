@@ -13,6 +13,61 @@ function functionSource(name) {
   return source.slice(start, end);
 }
 
+for (const result of ['allowed', 'denied', 'superseded']) {
+  let finishPermission;
+  const permission = new Promise(resolve => { finishPermission = resolve; });
+  let finishProfile;
+  const profile = new Promise(resolve => { finishProfile = resolve; });
+  let isCurrent = true;
+  const events = [];
+  const controls = new Set(['can-edit-catalog']);
+  let actions = null;
+  const poster = {};
+  const card = {
+    poster,
+    querySelector: () => actions,
+    insertAdjacentHTML(_position, html) {
+      assert.match(html, /edit-movie-btn/);
+      actions = { remove: () => { actions = null; } };
+    }
+  };
+  const sandbox = vm.createContext({
+    isAdmin: false, isCatalogPage: () => true,
+    container: {
+      classList: {
+        remove: value => controls.delete(value),
+        toggle: (value, enabled) => enabled ? controls.add(value) : controls.delete(value)
+      },
+      querySelectorAll: () => [card]
+    },
+    catalogCardController: createCatalogCardController({ getIsAdmin: () => sandbox.isAdmin }),
+    loadCurrentUserProfile: () => profile,
+    fetchCurrentUserProfileFollows: () => new Promise(() => {}),
+    supabaseClient: { rpc(name) { assert.equal(name, 'is_admin'); return permission; } },
+    withAuthRequestTimeout: promise => promise,
+    window: {}, shouldPreferRussianPosters: () => true,
+    updateAuthUI() { events.push('profile'); },
+    syncAccountHeader() { events.push('admin'); }
+  });
+  vm.runInContext(['loadCurrentSessionData', 'verifyCurrentUserAdmin', 'syncCatalogCardAdminActions']
+    .map(functionSource).join('\n'), sandbox);
+  const startup = sandbox.loadCurrentSessionData(() => isCurrent);
+  assert.deepEqual(events, [], 'Wait for the profile preference before making the catalog ready');
+  finishProfile(true);
+  await startup;
+  assert.deepEqual(events, ['profile'], 'Catalog readiness must not wait for follows or editor verification');
+  assert.equal(controls.has('can-edit-catalog'), false);
+  assert.equal(actions, null);
+  isCurrent = result !== 'superseded';
+  finishPermission({ data: result !== 'denied' });
+  await new Promise(setImmediate);
+  assert.equal(sandbox.isAdmin, result === 'allowed');
+  assert.equal(controls.has('can-edit-catalog'), result === 'allowed');
+  assert.deepEqual(events, result === 'allowed' ? ['profile', 'admin'] : ['profile']);
+  assert.equal(Boolean(actions), result === 'allowed');
+  assert.equal(card.poster, poster, 'Permissions may change only the card actions');
+}
+
 const firstPage = Array.from({ length: 40 }, (_, index) => ({ id: index + 1 }));
 const lastPage = [{ id: 41 }];
 const sharedMovies = [{ id: 'public-movie', title: 'Cached movie' }];
@@ -422,7 +477,7 @@ let layouts = 0;
 const layoutRoot = { querySelectorAll: () => { layouts += 1; return []; } };
 const layoutSandbox = vm.createContext({
   container: layoutRoot,
-  bindRestoredCatalogPosterLoadStates() {}, bindCatalogEmptyStateEvents() {},
+  syncCatalogCardAdminActions() {}, bindRestoredCatalogPosterLoadStates() {}, bindCatalogEmptyStateEvents() {},
   requestAnimationFrame: callback => frames.push(callback)
 });
 for (const name of ['syncOpenExternalLinksLayouts', 'bindRestoredCatalogDomState']) {

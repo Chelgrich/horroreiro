@@ -5954,6 +5954,7 @@ function bindRestoredCatalogPosterLoadStates() {
 }
 
 function bindRestoredCatalogDomState() {
+  syncCatalogCardAdminActions();
   bindRestoredCatalogPosterLoadStates();
   bindCatalogEmptyStateEvents();
 
@@ -7455,13 +7456,12 @@ function initCatalogViewToggleButton() {
 }
 
 
-async function loadCurrentUserRole() {
+async function loadCurrentUserProfile() {
   const { isCurrent } = getAuthSessionController().captureSession();
   const viewerId = currentUser?.id;
   if (!currentUser) {
     currentUserRole = null;
     currentUserProfile = null;
-    isAdmin = false;
     return;
   }
 
@@ -7475,17 +7475,21 @@ async function loadCurrentUserRole() {
     currentUserProfile = data || null;
     rememberMoviePosterPreference();
     actions.cachePublicProfileRows([{ id: viewerId, ...(data || {}) }]);
-    isAdmin = false;
-    if (currentUserRole === 'admin') {
-      const { data: allowed, error } = await withAuthRequestTimeout(supabaseClient.rpc('is_admin'), 'Не удалось проверить права администратора.');
-      if (!isCurrent() || currentUser?.id !== viewerId) return;
-      if (error) throw error;
-      isAdmin = allowed === true;
-    }
+    return currentUserRole === 'admin';
   } catch (error) {
     if (!isCurrent() || currentUser?.id !== viewerId) return;
-    console.error('Ошибка loadCurrentUserRole:', error);
-    isAdmin = false;
+    console.error('Ошибка загрузки профиля:', error);
+  }
+}
+
+async function verifyCurrentUserAdmin(isCurrent) {
+  try {
+    const { data: allowed, error } = await withAuthRequestTimeout(supabaseClient.rpc('is_admin'), 'Не удалось проверить права администратора.');
+    if (!isCurrent()) return;
+    if (error) throw error;
+    isAdmin = allowed === true;
+  } catch (error) {
+    if (isCurrent()) console.error('Ошибка проверки прав администратора:', error);
   }
 }
 
@@ -12826,6 +12830,7 @@ function setCurrentSessionUser(user) {
     isAdmin = false;
     if (isCatalogPage()) {
       catalogUserCollections = createCatalogUserCollections();
+      container?.classList.remove('can-edit-catalog');
       allMovieRatings = [];
       allMovieWatchlist = [];
       markCatalogDataChanged();
@@ -12844,11 +12849,25 @@ function setCurrentSessionUser(user) {
 
 async function loadCurrentSessionData(isCurrent) {
   if (!isCurrent()) return;
-  await Promise.all([loadCurrentUserRole(), fetchCurrentUserProfileFollows()]);
-  if (isCurrent()) {
-    window.HorroreiroMoviePoster?.showServerPoster(shouldPreferRussianPosters());
-    updateAuthUI();
-  }
+  isAdmin = false;
+  const isCatalog = isCatalogPage();
+  if (isCatalog) container?.classList.remove('can-edit-catalog');
+
+  const profileReady = loadCurrentUserProfile();
+  const followsReady = fetchCurrentUserProfileFollows();
+  const adminReady = profileReady.then(hasAdminRole => {
+    if (hasAdminRole && isCurrent()) return verifyCurrentUserAdmin(isCurrent);
+  });
+  await (isCatalog ? profileReady : Promise.all([adminReady, followsReady]));
+  if (!isCurrent()) return;
+
+  window.HorroreiroMoviePoster?.showServerPoster(shouldPreferRussianPosters());
+  updateAuthUI();
+  if (isCatalog) void adminReady.then(() => {
+    if (!isCurrent() || !isAdmin) return;
+    syncAccountHeader();
+    syncCatalogCardAdminActions();
+  });
 }
 
 function syncCatalogAfterAuthChange() {
@@ -15134,10 +15153,18 @@ function renderCatalogMovieCards(pageMovies, cardRenderContext, { loadPageDetail
   catalogPosterView = null;
 }
 
+function syncCatalogCardAdminActions() {
+  if (!container) return;
+  container.classList.toggle('can-edit-catalog', isAdmin);
+  for (const card of container.querySelectorAll('.movie-card[data-movie-id]')) {
+    catalogCardController?.syncMovieCardAdminActions(card);
+  }
+}
+
 function getInitialCatalogCardsSignature(pageMovies, searchQuery) {
   const statsPending = areInitialCatalogRatingStatsPending();
   return JSON.stringify([
-    viewMode.value, sortMode.value, searchQuery, currentUser?.id, isAdmin,
+    viewMode.value, sortMode.value, searchQuery, currentUser?.id,
     shouldUseAuthenticatedUi(), shouldPreferRussianPosters(), statsPending, catalogRatingStatsAvailable,
     pageMovies.map(movie => {
       const id = String(movie.id);

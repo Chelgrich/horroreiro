@@ -188,7 +188,7 @@ try {
   globalThis.document = previousDocument;
 }
 const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
-const roleStart = app.indexOf('async function loadCurrentUserRole(');
+const roleStart = app.indexOf('async function loadCurrentUserProfile(');
 const roleRead = deferred();
 const cachedRoles = [];
 const roleContext = vm.createContext({ currentUser: { id: 'alice' }, currentUserRole: 'user', currentUserProfile: { display_name: 'Bob' },
@@ -196,7 +196,7 @@ const roleContext = vm.createContext({ currentUser: { id: 'alice' }, currentUser
   loadProfileDataActions: async () => ({ fetchCurrentUserProfile: () => roleRead.promise,
     cachePublicProfileRows: profiles => cachedRoles.push(...profiles) }), updateAdminStatus() {}, console });
 vm.runInContext(app.slice(roleStart, app.indexOf('\n}', roleStart) + 2), roleContext);
-const loadingRole = roleContext.loadCurrentUserRole();
+const loadingRole = roleContext.loadCurrentUserProfile();
 await Promise.resolve();
 roleContext.currentUser = { id: 'bob' };
 roleRead.resolve({ role: 'admin', display_name: 'Alice' });
