@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Style the catalog load error
+
+- When the initial catalog read fails, show a full-width panel with the same icon, heading and action styles as empty search results. The reload button retries the current page. Existing cards stay visible when a background read fails.
+
 ## 2026-12-04 — Start catalog data before interface scripts
 
 - The loader starts the anonymous first-page RPC for a hosted default catalog before loading the interface scripts. The runtime consumes that response once. A failed early read goes straight to the bounded fallback. Catalog URLs, saved filters and same-tab snapshots follow their existing startup selection, with data planning independent of card, search and filter rendering modules.

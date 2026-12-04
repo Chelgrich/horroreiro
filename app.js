@@ -10760,9 +10760,7 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
     console.error('Ошибка загрузки фильмов:', error);
 
     if (container && !preserveExistingCatalogOnError) {
-      hideMoviesResultCount();
-      setCatalogBusyState(false);
-      container.innerHTML = 'Ошибка загрузки фильмов. Открой консоль F12.';
+      renderCatalogLoadError();
     }
 
     return false;
@@ -11639,8 +11637,7 @@ async function reloadCatalogData({
       (!previousWindow || (currentCatalogPage === previousWindow.page && !catalogWindowRequest && !catalogFullIndexRequest))) {
     applyCatalogMovieWindow(windowSnapshot, sharedLinks);
   } else if (windowPage && !moviesLoadedSuccessfully && !shouldPreserveExistingCatalogOnMovieLoadError) {
-    setCatalogBusyState(false);
-    container.innerHTML = 'Не удалось загрузить каталог. Обнови страницу.';
+    renderCatalogLoadError();
   }
   if (sharedIndex) {
     catalogMovieLinksById = new Map(sharedLinkRows.map(row => [row.id, { row }]));
@@ -11683,6 +11680,27 @@ function ensureCatalogFullMovieIndex() {
     return false;
   }).finally(() => { catalogFullIndexRequest = null; });
   return catalogFullIndexRequest;
+}
+
+function renderCatalogLoadError() {
+  hideMoviesResultCount();
+  clearCatalogPagination();
+  setCatalogBusyState(false);
+  container.innerHTML = `
+    <div class="empty-state">
+      <div class="empty-state-icon" aria-hidden="true">!</div>
+      <div role="alert">
+        <h2 class="empty-state-title">Не удалось загрузить каталог</h2>
+        <p class="empty-state-text">Обнови страницу, чтобы повторить загрузку.</p>
+      </div>
+      <div class="empty-state-actions">
+        <button type="button" class="secondary-button secondary-button-compact empty-state-reset-btn" data-catalog-reload>
+          Обновить страницу
+        </button>
+      </div>
+    </div>
+  `;
+  container.querySelector('[data-catalog-reload]').addEventListener('click', () => window.location.reload());
 }
 
 function showCatalogReadFailure() {
