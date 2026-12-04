@@ -2,7 +2,7 @@
 
 ## 2026-12-04 — Share notification index checks across tabs
 
-- Concurrent feed checks for the same viewer reuse one response containing delivery metadata. Each tab applies its own filters and loads the missing cards for its visible window. Read or clear actions invalidate the shared index. Returning from a movie still checks for a current response.
+- Concurrent feed checks for the same viewer reuse one response containing delivery metadata. The browser lock stays held until the snapshot is written to Cache Storage so a tab in another renderer can read it. Each tab applies its own filters and loads the missing cards for its visible window. Read or clear actions invalidate the shared index. Returning from a movie still checks for a current response.
 
 ## 2026-12-04 — Share unread notification polling across tabs
 

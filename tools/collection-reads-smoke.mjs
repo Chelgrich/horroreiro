@@ -446,11 +446,21 @@ assert.ok(requests.every(request => request.idCount === undefined || request.idC
 
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
-const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-const notificationStorage = new Map();
-Object.defineProperty(globalThis, 'localStorage', {
+const originalCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+const notificationCache = new Map();
+Object.defineProperty(globalThis, 'caches', {
   configurable: true,
-  value: { getItem: key => notificationStorage.get(key) ?? null, setItem: (key, value) => notificationStorage.set(key, value) }
+  value: { async open(name) {
+    assert.equal(name, 'horroreiro-notification-index');
+    return {
+      match: async key => notificationCache.get(key)?.clone(),
+      async put(key, response) {
+        await new Promise(resolve => setImmediate(resolve));
+        notificationCache.set(key, response);
+      },
+      delete: async key => notificationCache.delete(key)
+    };
+  } }
 });
 globalThis.document = { addEventListener() {} };
 globalThis.window = { matchMedia: () => ({ matches: false }) };
@@ -548,7 +558,7 @@ try {
       async restoreSession({ onViewerRestored }) { onViewerRestored(viewer); },
       bindSharedAuthStateListener() {}, bindUserPageRailControls() {},
       withNotificationBrowserLock(resource, userId, task) {
-        assert.equal(resource, 'horroreiro_notification_index_v1');
+        assert.equal(resource, 'horroreiro-notification-index');
         assert.equal(userId, viewer.id);
         const request = indexLock.then(() => task(true));
         indexLock = request.catch(() => {});
@@ -569,33 +579,33 @@ try {
   const replies = warmNotificationTab('replies');
   const following = warmNotificationTab('following');
   await Promise.all([replies.controller.initNotificationsPage(), following.controller.initNotificationsPage()]);
-  await new Promise(resolve => setImmediate(resolve));
+  await indexLock;
   assert.deepEqual(warmReads, ['notification_preferences', 'notification_preferences', 'notification_deliveries']);
   assert.equal(replies.warmPage.innerHTML, '<existing-notification-cards>');
   assert.equal(replies.controller.getWarmStartState().filter, 'replies');
   assert.equal(following.controller.getWarmStartState().filter, 'following');
   assert.equal(replies.controller.getWarmStartState().visibleLimit, 48);
 
-  const indexKey = 'horroreiro_notification_index_v1';
-  const snapshot = JSON.parse(notificationStorage.get(indexKey));
+  const indexKey = '/notifications-index-v1';
+  const snapshot = await notificationCache.get(indexKey).clone().json();
   snapshot.fetchedAt -= 2000;
-  notificationStorage.set(indexKey, JSON.stringify(snapshot));
+  notificationCache.set(indexKey, new Response(JSON.stringify(snapshot)));
   await following.controller.refreshNotificationsPage({ scheduled: true });
   assert.equal(warmReads.length, 3, 'A delayed poll reuses the same cycle response');
   await replies.controller.refreshNotificationsPage();
   assert.equal(warmReads.length, 4, 'A return to the feed bypasses a response from before the return');
-  notificationStorage.set(`${indexKey}_revision`, 'read action');
+  notificationCache.set(`${indexKey}/revision`, new Response(JSON.stringify('read action')));
   await Promise.all([replies.controller.refreshNotificationsPage({ scheduled: true }),
     following.controller.refreshNotificationsPage({ scheduled: true })]);
   assert.equal(warmReads.length, 5, 'Both tabs share one new read after an invalidation');
-  const replacement = JSON.parse(notificationStorage.get(indexKey));
-  notificationStorage.set(indexKey, JSON.stringify({ ...replacement, userId: 'another-viewer' }));
+  const replacement = await notificationCache.get(indexKey).clone().json();
+  notificationCache.set(indexKey, new Response(JSON.stringify({ ...replacement, userId: 'another-viewer' })));
   await replies.controller.refreshNotificationsPage({ scheduled: true });
   assert.equal(warmReads.length, 6, 'The same browser never reuses a different viewer’s index');
 } finally {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;
-  if (originalLocalStorage) Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
-  else delete globalThis.localStorage;
+  if (originalCaches) Object.defineProperty(globalThis, 'caches', originalCaches);
+  else delete globalThis.caches;
 }
 console.log('Collection reads smoke passed: catalog and import paging, bounded profile previews, notifications startup, failure and session isolation.');

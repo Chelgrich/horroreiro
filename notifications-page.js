@@ -2,8 +2,9 @@ const NOTIFICATIONS_HISTORY_LIMIT = 80;
 const NOTIFICATIONS_PAGE_SIZE = 24;
 const NOTIFICATION_DELIVERY_SELECT = 'event_id, read_at, created_at';
 const NOTIFICATION_INDEX_SELECT = 'notification_events (type, created_at)';
-const NOTIFICATION_INDEX_STORAGE_KEY = 'horroreiro_notification_index_v1';
-const NOTIFICATION_INDEX_REVISION_KEY = `${NOTIFICATION_INDEX_STORAGE_KEY}_revision`;
+const NOTIFICATION_INDEX_CACHE_NAME = 'horroreiro-notification-index';
+const NOTIFICATION_INDEX_CACHE_KEY = '/notifications-index-v1';
+const NOTIFICATION_INDEX_REVISION_KEY = '/notifications-index-v1/revision';
 // The timer callbacks for the same minute can arrive a few seconds apart.
 const NOTIFICATION_INDEX_POLL_REUSE_MS = 5000;
 const NOTIFICATION_READ_DWELL_MS = 1300;
@@ -96,13 +97,19 @@ export function createNotificationsPageController(context = {}) {
   let hasLoadedFeed = false;
   let feedVersion = 0;
   const pendingReads = new Set();
+  try {
+    localStorage.removeItem('horroreiro_notification_index_v1');
+    localStorage.removeItem('horroreiro_notification_index_v1_revision');
+  } catch {
+    // Older snapshots can only be present in browsers that allow storage.
+  }
 
   function syncViewer() {
     const userId = shouldUseAuthenticatedUi() ? getCurrentUser()?.id : null;
     const preserveWarmDom = !didSyncViewer && hasWarmStartedPageDom();
     didSyncViewer = true;
     if ((viewer?.id ?? null) === (userId ?? null)) return;
-    if (viewer) invalidateSharedNotificationIndex(viewer.id);
+    if (viewer) void invalidateSharedNotificationIndex();
     viewer = userId ? { id: userId } : null;
     pageRequest = null;
     hasLoadedFeed = false;
@@ -217,31 +224,30 @@ export function createNotificationsPageController(context = {}) {
     };
   }
 
-  function readSharedNotificationIndex() {
+  async function openSharedNotificationIndexCache() {
     try {
-      return {
-        snapshot: JSON.parse(localStorage.getItem(NOTIFICATION_INDEX_STORAGE_KEY)),
-        revision: localStorage.getItem(NOTIFICATION_INDEX_REVISION_KEY)
-      };
+      return await globalThis.caches?.open(NOTIFICATION_INDEX_CACHE_NAME);
     } catch {
       return null;
     }
   }
 
-  function writeSharedNotificationIndex(snapshot) {
+  async function readSharedNotificationIndexEntry(cache, key) {
     try {
-      localStorage.setItem(NOTIFICATION_INDEX_STORAGE_KEY, JSON.stringify(snapshot));
+      const response = await cache?.match(key);
+      return await response?.json() ?? null;
     } catch {
-      // The response can still be used by the requesting tab.
+      return null;
     }
   }
 
-  function invalidateSharedNotificationIndex(userId) {
+  async function invalidateSharedNotificationIndex() {
     try {
-      localStorage.setItem(NOTIFICATION_INDEX_REVISION_KEY, globalThis.crypto?.randomUUID?.() || `${Date.now()}:${Math.random()}`);
-      if (readSharedNotificationIndex()?.snapshot?.userId === userId) {
-        localStorage.removeItem(NOTIFICATION_INDEX_STORAGE_KEY);
-      }
+      const cache = await openSharedNotificationIndexCache();
+      if (!cache) return;
+      const revision = crypto.randomUUID();
+      await cache.put(NOTIFICATION_INDEX_REVISION_KEY, new Response(JSON.stringify(revision)));
+      await cache.delete(NOTIFICATION_INDEX_CACHE_KEY);
     } catch {
       // The local feed still applies the mutation directly.
     }
@@ -249,11 +255,15 @@ export function createNotificationsPageController(context = {}) {
 
   async function fetchNotificationIndex(actor, scheduled) {
     const acceptAfter = Date.now() - (scheduled ? NOTIFICATION_INDEX_POLL_REUSE_MS : 0);
-    const rows = await withNotificationBrowserLock(NOTIFICATION_INDEX_STORAGE_KEY, actor.id, async coordinated => {
+    const rows = await withNotificationBrowserLock(NOTIFICATION_INDEX_CACHE_NAME, actor.id, async coordinated => {
       if (viewer !== actor) return null;
-      const record = coordinated ? readSharedNotificationIndex() : null;
-      const snapshot = record?.snapshot;
-      if (snapshot?.userId === actor.id && snapshot.revision === record.revision && Array.isArray(snapshot.rows) &&
+      const cache = coordinated ? await openSharedNotificationIndexCache() : null;
+      const [snapshot, revision] = await Promise.all([
+        readSharedNotificationIndexEntry(cache, NOTIFICATION_INDEX_CACHE_KEY),
+        readSharedNotificationIndexEntry(cache, NOTIFICATION_INDEX_REVISION_KEY)
+      ]);
+      if (viewer !== actor) return null;
+      if (snapshot?.userId === actor.id && snapshot.revision === revision && Array.isArray(snapshot.rows) &&
           snapshot.rows.length <= NOTIFICATIONS_HISTORY_LIMIT &&
           Number.isFinite(snapshot.fetchedAt) && snapshot.fetchedAt >= acceptAfter && snapshot.fetchedAt <= Date.now()) {
         return snapshot.rows;
@@ -268,11 +278,16 @@ export function createNotificationsPageController(context = {}) {
         .limit(NOTIFICATIONS_HISTORY_LIMIT);
       if (error) throw error;
       if (viewer !== actor) return null;
-      if (record) {
-        if (readSharedNotificationIndex()?.revision !== record.revision) return null;
-        writeSharedNotificationIndex({
-          userId: actor.id, revision: record.revision, fetchedAt: Date.now(), rows: data || []
-        });
+      if (cache) {
+        if (await readSharedNotificationIndexEntry(cache, NOTIFICATION_INDEX_REVISION_KEY) !== revision) return null;
+        if (viewer !== actor) return null;
+        try {
+          await cache.put(NOTIFICATION_INDEX_CACHE_KEY, new Response(JSON.stringify({
+            userId: actor.id, revision, fetchedAt: Date.now(), rows: data || []
+          })));
+        } catch {
+          // The response can still be used by the requesting tab.
+        }
       }
       return data || [];
     });
@@ -1259,7 +1274,8 @@ export function createNotificationsPageController(context = {}) {
         if (isNotificationsUnavailableError(error)) setNotificationsUnavailable(true);
         throw error;
       }
-      if (data?.length) invalidateSharedNotificationIndex(actor.id);
+      if (data?.length) await invalidateSharedNotificationIndex();
+      if (viewer !== actor) return;
       feedVersion += 1;
       const currentItem = getNotificationItemByEventId(normalizedEventId);
       if (!currentItem || currentItem.readAt) return;
@@ -1314,7 +1330,8 @@ export function createNotificationsPageController(context = {}) {
         throw error;
       }
 
-      invalidateSharedNotificationIndex(actor.id);
+      await invalidateSharedNotificationIndex();
+      if (viewer !== actor) return;
       feedVersion += 1;
       updateNotificationWindow(notificationsPageIndex.map(item => ({
         ...item,
@@ -1365,7 +1382,8 @@ export function createNotificationsPageController(context = {}) {
         }
 
         clearNotificationReadDwellTimers();
-        invalidateSharedNotificationIndex(actor.id);
+        await invalidateSharedNotificationIndex();
+        if (viewer !== actor) return;
         feedVersion += 1;
         updateNotificationWindow([]);
         visibleLimit = NOTIFICATIONS_PAGE_SIZE;
