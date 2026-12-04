@@ -136,7 +136,9 @@ assert.equal((await editedSplit).data, null, 'A changed revision must force a no
 
 currentRevision = 'same';
 ranges.length = 0;
-const combinedSplit = splitScope.fetchCatalogIndexWithFirstPage(createSplitQuery, 'same', rows => firstPageStates.push(rows), firstPage);
+const combinedSplit = splitScope.fetchCatalogIndexWithFirstPage(
+  createSplitQuery, 'same', rows => firstPageStates.push(rows), { data: firstPage, error: null }
+);
 await new Promise(resolve => setImmediate(resolve));
 assert.deepEqual(ranges, [[40, 1039]], 'The combined response must not be read again');
 assert.equal(firstPageStates.at(-1), firstPage);
@@ -171,6 +173,7 @@ let firstPageReads = 0;
 let firstPageTimeout;
 let shouldTimeOutFirstPage = false;
 const sharedWrites = [];
+const coldFallbackRanges = [];
 const initialLoadSandbox = vm.createContext({
   container: { querySelector: () => null }, moviesLoadedSuccessfully: false, shouldFadeCatalogAfterSkeleton: false,
   currentUser: null, catalogMovieIndexRevision: null, AbortController,
@@ -238,18 +241,30 @@ const initialLoadSandbox = vm.createContext({
   } },
   allMovies: [{ id: 'edited', title: 'Before' }, { id: 'neighbor', title: 'Neighbor' }],
   getCatalogMovieById: id => initialLoadSandbox.allMovies.find(movie => movie.id === id),
+  CATALOG_PAGE_SIZE: 40,
+  MOVIE_CATALOG_LIST_SELECT: 'catalog-list',
   MOVIE_CATALOG_SELECT: 'with-links',
-  runMovieSelectWithOptionalColumns: async (_query, select) => {
+  createMovieListQuery(client, select, newestFirst) {
+    assert.equal(client, initialLoadSandbox.getPublicCatalogClient());
+    assert.equal(newestFirst, true);
+    assert.equal(select, 'catalog-list');
+    return { range(from, to) {
+      coldFallbackRanges.push([from, to]);
+      return { data: firstPage, error: null };
+    } };
+  },
+  runMovieSelectWithOptionalColumns: async (query, select) => {
+    if (select === 'catalog-list') return query(select);
     targetedReads.push(select);
     return { data: changedRows };
   },
   catalogMovieLinksById: new Map([['edited', 'old'], ['neighbor', 'keep']]),
   moviePosterImagesByMovieId: new Map(), moviePosterImagesLoadedByMovieId: new Set(),
   moviePosterImagesLoadPromisesByMovieId: new Map(), rebuildCatalogMovieMeta() {}, markCatalogDataChanged() {},
-  fetchMovies: async ({ indexRevision = null, firstPage, onFirstPage }) => {
+  fetchMovies: async ({ indexRevision = null, firstPageResult, onFirstPage }) => {
     movieReads.push(indexRevision);
     initialLoadSandbox.catalogMovieIndexRevision = indexRevision;
-    if (firstPage) onFirstPage(firstPage);
+    if (firstPageResult?.data) onFirstPage?.(firstPageResult.data);
   },
   fetchCatalogReviewSummary: async (revision = null) => {
     reviewReads += 1;
@@ -350,7 +365,7 @@ firstPageResponse = { movie_index: 'combined', ratings: 'rating-3', reviews: 're
 const combinedReadsBeforePrefetch = firstPageReads;
 const indexBeforePrefetch = initialLoadSandbox.catalogMovieIndexRevision;
 const catalogLoadDataRequest = initialLoadSandbox.readCatalogLoadData({ useFirstPage: true });
-assert.equal((await catalogLoadDataRequest).firstPageSnapshot.movies, firstPage);
+assert.equal((await catalogLoadDataRequest).firstPageResult.data, firstPage);
 assert.equal(initialLoadSandbox.catalogMovieIndexRevision, indexBeforePrefetch, 'Preloading public data must not replace the rendered catalog');
 const combinedLoad = await initialLoadSandbox.reloadCatalogData({
   catalogLoadDataRequest,
@@ -364,12 +379,18 @@ assert.equal(combinedLoad.revisions.ratings, 'rating-3');
 
 firstPageResponse = null;
 shouldTimeOutFirstPage = true;
+const coldFallbackRequest = initialLoadSandbox.readCatalogLoadData({ useFirstPage: true });
+assert.equal((await coldFallbackRequest).firstPageResult.data, firstPage);
+assert.deepEqual(coldFallbackRanges, [[0, 39]], 'A timed-out initial RPC prefetches just the first 40 movies');
 const coldTimeout = await initialLoadSandbox.reloadCatalogData({
-  onFirstPage() {}, deferRatingStats: true, deferReviewSummary: true
+  catalogLoadDataRequest: coldFallbackRequest,
+  onFirstPage: rows => firstPageStates.push(rows), deferRatingStats: true, deferReviewSummary: true
 });
 assert.equal(revisionReads.length, firstPageReadCount, 'A cold first-page timeout must not gate the preview on revisions');
 assert.equal(coldTimeout.revisions, null);
 assert.equal(movieReads.at(-1), null);
+assert.equal(firstPageStates.at(-1), firstPage);
+assert.equal(coldFallbackRanges.length, 1, 'Rendering consumes the prefetched fallback without rereading the range');
 shouldTimeOutFirstPage = false;
 
 revisionResponse = { data: { movie_index: cachedIndex.revision, ratings: 'rating-4', reviews: 'review-4' } };

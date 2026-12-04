@@ -2,7 +2,7 @@
 
 ## 2026-12-04 — Skip revision waits after a cold catalog timeout
 
-- When the combined first-page read fails and there is no cached index to verify, request the first 40 movies directly. Keep those cards visible while a separate full index read supplies the filters and pagination. The unversioned reads are not joined or saved as a verified shared index. Existing shared and same-tab revision checks keep their normal behavior.
+- When the combined first-page read fails and there is no cached index to verify, request the first 40 movies directly while session restoration continues. Keep those cards visible while a separate full index read supplies the filters and pagination. The unversioned reads are not joined or saved as a verified shared index. Existing shared and same-tab revision checks keep their normal behavior.
 
 ## 2026-12-04 — Measure startup profile transport
 

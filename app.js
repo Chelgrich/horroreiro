@@ -10676,8 +10676,8 @@ function hasMovieEditorPayload(movie) {
   );
 }
 
-async function fetchCatalogIndexWithFirstPage(createQuery, indexRevision, onFirstPage, firstPage) {
-  const first = firstPage ? { data: firstPage, error: null } : await createQuery().range(0, CATALOG_PAGE_SIZE - 1);
+async function fetchCatalogIndexWithFirstPage(createQuery, indexRevision, onFirstPage, firstPageResult) {
+  const first = firstPageResult ?? await createQuery().range(0, CATALOG_PAGE_SIZE - 1);
   if (first.error) return first;
 
   onFirstPage(first.data);
@@ -10701,25 +10701,28 @@ function applyCatalogMovieIndex(movies, revision) {
   markCatalogDataChanged();
 }
 
-async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = 'catalog', indexRevision = null, onFirstPage = null, firstPage = null } = {}) {
-  const select = getMovieSelectByPurpose(purpose);
-  const createQuery = (selectQuery, newestFirst = false) => {
-    let query = supabaseClient.from('movies').select(selectQuery);
-    if (newestFirst) {
-      const order = { ascending: false, nullsFirst: false };
-      query = query.order('release_year', order).order('release_month', order).order('sort_order', order);
-    }
+function createMovieListQuery(client, selectQuery, newestFirst = false) {
+  let query = client.from('movies').select(selectQuery);
+  if (newestFirst) {
+    const order = { ascending: false, nullsFirst: false };
+    query = query.order('release_year', order).order('release_month', order).order('sort_order', order);
+  }
 
-    return orderMovieTaxonomy(query
-      .order('title', { ascending: true })
-      .order('id', { ascending: true }));
-  };
+  return orderMovieTaxonomy(query
+    .order('title', { ascending: true })
+    .order('id', { ascending: true }));
+}
+
+async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = 'catalog', indexRevision = null, onFirstPage = null, firstPageResult = null } = {}) {
+  const select = getMovieSelectByPurpose(purpose);
   const splitResult = onFirstPage && await runMovieSelectWithOptionalColumns(
-    selectQuery => fetchCatalogIndexWithFirstPage(() => createQuery(selectQuery, true), indexRevision, onFirstPage, firstPage),
+    selectQuery => fetchCatalogIndexWithFirstPage(
+      () => createMovieListQuery(supabaseClient, selectQuery, true), indexRevision, onFirstPage, firstPageResult
+    ),
     select
   );
   const { data, error } = splitResult?.data ? splitResult : await runMovieSelectWithOptionalColumns(
-    selectQuery => fetchAllSupabaseRowsResult(() => createQuery(selectQuery)), select
+    selectQuery => fetchAllSupabaseRowsResult(() => createMovieListQuery(supabaseClient, selectQuery)), select
   );
 
   catalogMovieLinksById = new Map();
@@ -10742,7 +10745,7 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
   const movies = data || [];
   applyCatalogMovieIndex(movies, indexRevision);
   if (indexRevision && purpose === 'catalog' && catalogReturnCacheTools) {
-    if (splitResult?.data && (firstPage || splitResult.data.length >= CATALOG_PAGE_SIZE)) {
+    if (splitResult?.data && (firstPageResult || splitResult.data.length >= CATALOG_PAGE_SIZE)) {
       await catalogReturnCacheTools.writeSharedCatalogIndex(indexRevision, movies);
     } else {
       // Only publish full reads whose version remained stable across the query.
@@ -10799,7 +10802,7 @@ async function readCatalogRevisions(previousMovieIndex = null) {
   return revisions;
 }
 
-async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, onFirstPage, firstPage, refreshSharedIndex = false }) {
+async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, onFirstPage, firstPageResult, refreshSharedIndex = false }) {
   const indexRevision = revisions?.movie_index;
   const previousRevision = catalogMovieIndexRevision;
   if (allowRevisionReuse && indexRevision && indexRevision === previousRevision) return null;
@@ -10837,7 +10840,7 @@ async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, pres
     }
   }
 
-  await fetchMovies({ indexRevision, preserveExistingCatalogOnError, onFirstPage, firstPage });
+  await fetchMovies({ indexRevision, preserveExistingCatalogOnError, onFirstPage, firstPageResult });
   return null;
 }
 
@@ -11507,8 +11510,15 @@ async function readCatalogLoadData({
   const canReuseSharedIndex = Boolean(sharedIndex &&
     (sharedRevisions?.movie_index === sharedIndex.revision || canAdvanceSharedIndex));
   const firstPageSnapshot = useFirstPage && !canReuseSharedIndex ? await readCatalogFirstPage() : null;
-  // A cold first-page failure starts the bounded movie read without waiting for revisions.
   const isColdFirstPage = useFirstPage && !sharedIndex && !catalogRevisionsRequest;
+  let firstPageResult = firstPageSnapshot ? { data: firstPageSnapshot.movies, error: null } : null;
+  // Keep the bounded fallback on the public data path, independent of session restoration.
+  if (!firstPageResult && isColdFirstPage) {
+    firstPageResult = await runMovieSelectWithOptionalColumns(
+      select => createMovieListQuery(getPublicCatalogClient(), select, true).range(0, CATALOG_PAGE_SIZE - 1),
+      MOVIE_CATALOG_LIST_SELECT
+    );
+  }
   const revisions = firstPageSnapshot ?? (isColdFirstPage
     ? null
     : await (catalogRevisionsRequest ?? readCatalogRevisions(previousRevision)));
@@ -11518,7 +11528,7 @@ async function readCatalogLoadData({
     sharedRatings,
     sharedReviews,
     canAdvanceSharedIndex,
-    firstPageSnapshot,
+    firstPageResult,
     revisions
   };
 }
@@ -11545,7 +11555,7 @@ async function reloadCatalogData({
     renderMoviesSkeleton(getCatalogSkeletonCardsCount());
   }
 
-  const { sharedIndex, sharedLinkRows, sharedRatings, sharedReviews, canAdvanceSharedIndex, firstPageSnapshot, revisions } =
+  const { sharedIndex, sharedLinkRows, sharedRatings, sharedReviews, canAdvanceSharedIndex, firstPageResult, revisions } =
     (await catalogLoadDataRequest) ?? await readCatalogLoadData({
       catalogRevisionsRequest,
       useSharedCatalogData,
@@ -11563,7 +11573,7 @@ async function reloadCatalogData({
     revalidateCatalogMovieIndex(revisions, {
       allowRevisionReuse: allowRevisionReuse || Boolean(sharedIndex),
       onFirstPage,
-      firstPage: firstPageSnapshot?.movies,
+      firstPageResult,
       refreshSharedIndex: canAdvanceSharedIndex,
       preserveExistingCatalogOnError: shouldPreserveExistingCatalogOnMovieLoadError
     }),

@@ -176,7 +176,7 @@ const sandbox = vm.createContext({
 
 vm.runInContext(source.match(/const SUPABASE_ID_QUERY_CHUNK_SIZE = \d+;/)[0], sandbox);
 
-const names = ['fetchAllSupabaseRows', 'runMovieSelectWithOptionalColumns', 'applyCatalogMovieIndex', 'fetchMovies', 'orderMovieTaxonomy',
+const names = ['fetchAllSupabaseRows', 'runMovieSelectWithOptionalColumns', 'applyCatalogMovieIndex', 'fetchMovies', 'createMovieListQuery', 'orderMovieTaxonomy',
   'createCatalogUserCollections', 'getMissingCatalogUserFilterCollections', 'loadCatalogUserCollection',
   'getMovieUserRatingKey', 'upsertKnownMovieRatingRows',
   'createRatingStatsRequest', 'fetchMovieRatingStats', 'fetchMovieRatingStatsForMovie', 'fetchCurrentUserRatings',
