@@ -12,6 +12,9 @@ const NOTIFICATION_ACTOR_CACHE_KEY = '/notifications-actors-v1';
 const NOTIFICATION_START_LOCK_NAME = 'horroreiro-notification-start';
 const NOTIFICATION_START_CACHE_KEY = '/notifications-start-v1';
 const NOTIFICATION_START_REUSE_MS = 60000;
+const NOTIFICATION_PREFERENCES_LOCK_NAME = 'horroreiro-notification-preferences';
+const NOTIFICATION_PREFERENCES_CACHE_KEY = '/notifications-preferences-v1';
+const NOTIFICATION_PREFERENCES_REUSE_MS = 60000;
 // The timer callbacks for the same minute can arrive a few seconds apart.
 const NOTIFICATION_FEED_REUSE_MS = 5000;
 const NOTIFICATION_READ_DWELL_MS = 1300;
@@ -37,6 +40,8 @@ const NOTIFICATIONS_DEFAULT_PREFERENCES = {
   notify_review_comments: true,
   notify_new_followers: true
 };
+const NOTIFICATION_PREFERENCE_KEYS = Object.keys(NOTIFICATIONS_DEFAULT_PREFERENCES);
+const NOTIFICATION_PREFERENCE_SELECT = NOTIFICATION_PREFERENCE_KEYS.join(', ');
 
 const NOTIFICATIONS_PREFERENCE_LABELS = {
   notify_new_movies: 'Новые фильмы',
@@ -80,6 +85,7 @@ export function createNotificationsPageController(context = {}) {
     setNotificationsUnavailable,
     refreshNotificationsUnreadCount,
     commitNotificationsUnreadChange,
+    broadcastNotificationPreferences,
     withNotificationBrowserLock
   } = context;
 
@@ -92,9 +98,10 @@ export function createNotificationsPageController(context = {}) {
   let isNotificationsPageMarkingAllRead = false;
   let isNotificationsPageClearingAll = false;
   let notificationsPagePreferences = null;
+  let notificationPreferencesVersion = 0;
   let preferencesRequest = null;
   let didFailPreferences = false;
-  const notificationPreferenceRequestKeys = new Set();
+  const notificationPreferenceWrites = new Map();
   const notificationReadDwellTimers = new Map();
   let notificationReadObserver = null;
   let areNotificationReadTrackingEventsBound = false;
@@ -126,13 +133,14 @@ export function createNotificationsPageController(context = {}) {
     didFailNextPage = false;
     nextPageObserver?.disconnect();
     notificationsPagePreferences = null;
+    notificationPreferencesVersion = 0;
     preferencesRequest = null;
     didFailPreferences = false;
     notificationsPageFilter = 'all';
     isNotificationsPageMarkingAllRead = false;
     isNotificationsPageClearingAll = false;
     pendingReads.clear();
-    notificationPreferenceRequestKeys.clear();
+    notificationPreferenceWrites.clear();
     clearNotificationReadDwellTimers();
     notificationReadObserver?.disconnect();
     if (viewer && preserveWarmDom && restoreWarmStartState()) return;
@@ -424,10 +432,41 @@ export function createNotificationsPageController(context = {}) {
     };
   }
 
+  function normalizeNotificationPreferences(data) {
+    return Object.fromEntries(NOTIFICATION_PREFERENCE_KEYS.map(key => [key, Boolean(data[key])]));
+  }
+
+  function isNotificationPreferencesSnapshot(snapshot, userId) {
+    return Boolean(userId && snapshot?.userId === userId && Number.isFinite(snapshot.checkedAt) &&
+      Number.isFinite(snapshot.version) && snapshot.version >= snapshot.checkedAt &&
+      NOTIFICATION_PREFERENCE_KEYS.every(key => typeof snapshot.values?.[key] === 'boolean'));
+  }
+
+  function applyNotificationPreferences(snapshot) {
+    if (!isNotificationPreferencesSnapshot(snapshot, viewer?.id) || snapshot.version < notificationPreferencesVersion) return;
+    notificationsPagePreferences = snapshot.values;
+    notificationPreferencesVersion = snapshot.version;
+    didFailPreferences = false;
+    syncNotificationPreferenceControls();
+  }
+
+  async function saveNotificationPreferencesSnapshot(cache, actor, values, previous) {
+    const checkedAt = Date.now();
+    const version = Math.max(checkedAt, notificationPreferencesVersion + 1,
+      isNotificationPreferencesSnapshot(previous, actor.id) ? previous.version + 1 : 0);
+    const snapshot = { userId: actor.id, values, checkedAt, version };
+    try {
+      await cache?.put(NOTIFICATION_PREFERENCES_CACHE_KEY, new Response(JSON.stringify(snapshot)));
+    } catch {
+      // Other open tabs can still receive the confirmed change through the channel.
+    }
+    return snapshot;
+  }
+
   async function fetchCurrentNotificationPreferences(actor) {
     const { data, error } = await supabaseClient
       .from('notification_preferences')
-      .select(Object.keys(NOTIFICATIONS_DEFAULT_PREFERENCES).join(', '))
+      .select(NOTIFICATION_PREFERENCE_SELECT)
       .eq('user_id', actor.id)
       .maybeSingle();
     if (viewer !== actor) return null;
@@ -435,19 +474,14 @@ export function createNotificationsPageController(context = {}) {
     if (error) {
       if (isNotificationsUnavailableError(error)) {
         setNotificationsUnavailable(true);
-        return { ...NOTIFICATIONS_DEFAULT_PREFERENCES };
+        return { values: NOTIFICATIONS_DEFAULT_PREFERENCES, confirmed: false };
       }
 
       throw error;
     }
 
     if (data) {
-      return {
-        ...NOTIFICATIONS_DEFAULT_PREFERENCES,
-        ...Object.fromEntries(
-          Object.keys(NOTIFICATIONS_DEFAULT_PREFERENCES).map(key => [key, Boolean(data[key])])
-        )
-      };
+      return { values: normalizeNotificationPreferences(data), confirmed: true };
     }
 
     const insertPayload = {
@@ -462,13 +496,22 @@ export function createNotificationsPageController(context = {}) {
     if (insertError && insertError.code !== '23505') {
       if (isNotificationsUnavailableError(insertError)) {
         setNotificationsUnavailable(true);
-        return { ...NOTIFICATIONS_DEFAULT_PREFERENCES };
+        return { values: NOTIFICATIONS_DEFAULT_PREFERENCES, confirmed: false };
       }
 
       throw insertError;
     }
 
-    return { ...NOTIFICATIONS_DEFAULT_PREFERENCES };
+    if (insertError?.code === '23505') {
+      const { data: existing, error: existingError } = await supabaseClient
+        .from('notification_preferences')
+        .select(NOTIFICATION_PREFERENCE_SELECT)
+        .eq('user_id', actor.id)
+        .single();
+      if (existingError) throw existingError;
+      return { values: normalizeNotificationPreferences(existing), confirmed: true };
+    }
+    return { values: NOTIFICATIONS_DEFAULT_PREFERENCES, confirmed: true };
   }
 
   async function hydrateNotificationActors(notificationRows, waitForProfile) {
@@ -805,8 +848,8 @@ export function createNotificationsPageController(context = {}) {
   function renderNotificationsPreferenceToggles(preferences) {
     return Object.entries(NOTIFICATIONS_PREFERENCE_LABELS)
       .map(([key, label]) => {
-        const isChecked = Boolean(preferences?.[key]);
-        const isBusy = !preferences || notificationPreferenceRequestKeys.has(key);
+        const isChecked = notificationPreferenceWrites.get(key) ?? Boolean(preferences?.[key]);
+        const isBusy = !preferences || notificationPreferenceWrites.has(key);
 
         return `
           <label class="notifications-page-preference">
@@ -1127,17 +1170,17 @@ export function createNotificationsPageController(context = {}) {
   }
 
   function syncNotificationPreferenceControls() {
-    const panel = notificationsPage.querySelector('.notifications-page-settings');
+    const panel = notificationsPage?.querySelector('.notifications-page-settings');
     if (!panel) return;
     panel.setAttribute('aria-busy', String(!notificationsPagePreferences && !didFailPreferences));
     panel.querySelector('[data-notification-preferences-retry]').hidden = !didFailPreferences;
     for (const input of panel.querySelectorAll('[data-notification-preference-key]')) {
       const key = input.dataset.notificationPreferenceKey;
       if (notificationsPagePreferences) {
-        input.checked = Boolean(notificationsPagePreferences[key]);
+        input.checked = notificationPreferenceWrites.get(key) ?? Boolean(notificationsPagePreferences[key]);
         input.toggleAttribute('checked', input.checked);
       }
-      input.disabled = !notificationsPagePreferences || notificationPreferenceRequestKeys.has(key);
+      input.disabled = !notificationsPagePreferences || notificationPreferenceWrites.has(key);
     }
   }
 
@@ -1146,8 +1189,21 @@ export function createNotificationsPageController(context = {}) {
     const actor = viewer;
     didFailPreferences = false;
     syncNotificationPreferenceControls();
-    preferencesRequest = fetchCurrentNotificationPreferences(actor).then(preferences => {
-      if (viewer === actor) notificationsPagePreferences = preferences;
+    preferencesRequest = withNotificationBrowserLock(NOTIFICATION_PREFERENCES_LOCK_NAME, actor.id, async coordinated => {
+      if (viewer !== actor) return null;
+      const cache = coordinated ? await openSharedNotificationCache() : null;
+      const snapshot = await readSharedNotificationEntry(cache, NOTIFICATION_PREFERENCES_CACHE_KEY);
+      if (viewer !== actor) return null;
+      const age = Date.now() - snapshot?.checkedAt;
+      if (isNotificationPreferencesSnapshot(snapshot, actor.id) && age >= 0 && age < NOTIFICATION_PREFERENCES_REUSE_MS) {
+        return snapshot;
+      }
+
+      const result = await fetchCurrentNotificationPreferences(actor);
+      if (!result || viewer !== actor) return null;
+      return saveNotificationPreferencesSnapshot(result.confirmed ? cache : null, actor, result.values, snapshot);
+    }).then(snapshot => {
+      if (viewer === actor) applyNotificationPreferences(snapshot);
     }).catch(error => {
       if (viewer !== actor) return;
       didFailPreferences = true;
@@ -1606,46 +1662,42 @@ export function createNotificationsPageController(context = {}) {
       return;
     }
 
-    if (!actor || !notificationsPagePreferences || notificationPreferenceRequestKeys.has(normalizedKey)) {
+    if (!actor || !notificationsPagePreferences || notificationPreferenceWrites.has(normalizedKey)) {
       return;
     }
 
-    notificationPreferenceRequestKeys.add(normalizedKey);
-    notificationsPagePreferences = {
-      ...notificationsPagePreferences,
-      [normalizedKey]: Boolean(value)
-    };
+    const checked = Boolean(value);
+    notificationPreferenceWrites.set(normalizedKey, checked);
     syncNotificationPreferenceControls();
 
     try {
-      const { error } = await supabaseClient
-        .from('notification_preferences')
-        .upsert({
-          user_id: actor.id,
-          [normalizedKey]: Boolean(value)
-        }, {
-          onConflict: 'user_id'
-        });
-      if (viewer !== actor) return;
+      await withNotificationBrowserLock(NOTIFICATION_PREFERENCES_LOCK_NAME, actor.id, async coordinated => {
+        if (viewer !== actor) return;
+        const cache = coordinated ? await openSharedNotificationCache() : null;
+        const previous = await readSharedNotificationEntry(cache, NOTIFICATION_PREFERENCES_CACHE_KEY);
+        if (viewer !== actor) return;
+        const { data, error } = await supabaseClient.from('notification_preferences')
+          .upsert({ user_id: actor.id, [normalizedKey]: checked }, { onConflict: 'user_id' })
+          .select(NOTIFICATION_PREFERENCE_SELECT)
+          .single();
+        if (viewer !== actor) return;
 
-      if (error) {
-        if (isNotificationsUnavailableError(error)) {
-          setNotificationsUnavailable(true);
+        if (error) {
+          if (isNotificationsUnavailableError(error)) setNotificationsUnavailable(true);
+          throw error;
         }
-
-        throw error;
-      }
+        const snapshot = await saveNotificationPreferencesSnapshot(cache, actor, normalizeNotificationPreferences(data), previous);
+        if (viewer !== actor) return;
+        applyNotificationPreferences(snapshot);
+        broadcastNotificationPreferences(snapshot);
+      });
     } catch (error) {
       if (viewer !== actor) return;
       console.error('Ошибка обновления настройки уведомлений:', error);
-      notificationsPagePreferences = {
-        ...notificationsPagePreferences,
-        [normalizedKey]: !Boolean(value)
-      };
       showAppMessage('Не удалось обновить настройку уведомлений.', 'error', true);
     } finally {
       if (viewer === actor) {
-        notificationPreferenceRequestKeys.delete(normalizedKey);
+        notificationPreferenceWrites.delete(normalizedKey);
         syncNotificationPreferenceControls();
       }
     }
@@ -1830,6 +1882,7 @@ export function createNotificationsPageController(context = {}) {
 
   return {
     initNotificationsPage,
+    applyNotificationPreferences,
     loadNotificationsPage,
     refreshNotificationsPage,
     getWarmStartState,

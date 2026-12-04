@@ -546,11 +546,24 @@ try {
   assert.equal(page.innerHTML, feedHtml, 'Completing preferences must preserve the rendered feed');
 
   const warmReads = [];
+  const warmPreferencesTabs = [];
+  const preferenceWrites = [];
+  const preferenceSnapshots = [];
+  let savedPreferences = { notify_new_movies: false, notify_new_followers: true };
+  let rejectPreferenceWrite = false;
   let indexLock = Promise.resolve();
+  let preferencesLock = Promise.resolve();
   function warmNotificationTab(filter) {
+    const inputs = ['notify_new_movies', 'notify_new_followers'].map(key => ({
+      dataset: { notificationPreferenceKey: key }, toggleAttribute() {}
+    }));
+    const warmSettings = { setAttribute() {}, querySelector: () => ({}), querySelectorAll: () => inputs };
     const warmPage = {
       innerHTML: '<existing-notification-cards>',
-      querySelector: selector => selector === '.notifications-page-list' ? {} : null,
+      querySelector(selector) {
+        return selector === '.notifications-page-settings' ? warmSettings
+          : selector === '.notifications-page-list' ? {} : null;
+      },
       querySelectorAll: () => []
     };
     const controller = createNotificationsPageController({
@@ -560,9 +573,20 @@ try {
       readWarmStartState: () => ({ filter, visibleLimit: 48, index: [], items: [] }),
       async restoreSession({ onViewerRestored }) { onViewerRestored(viewer); },
       bindSharedAuthStateListener() {}, bindUserPageRailControls() {},
+      broadcastNotificationPreferences(snapshot) {
+        preferenceSnapshots.push(snapshot);
+        for (const tab of warmPreferencesTabs) if (tab !== controller) tab.applyNotificationPreferences(snapshot);
+      },
+      isNotificationsUnavailableError: () => false,
+      showAppMessage() {},
       withNotificationBrowserLock(resource, userId, task) {
-        assert.equal(resource, 'horroreiro-notification-index');
         assert.equal(userId, viewer.id);
+        if (resource === 'horroreiro-notification-preferences') {
+          const request = preferencesLock.then(() => task(true));
+          preferencesLock = request.catch(() => {});
+          return request;
+        }
+        assert.equal(resource, 'horroreiro-notification-index');
         const request = indexLock.then(() => task(true));
         indexLock = request.catch(() => {});
         return request;
@@ -570,20 +594,30 @@ try {
       supabaseClient: {
         rpc: () => assert.fail('A warm notification view must reuse its hydrated cards'),
         from(table) {
-          warmReads.push(table);
           const query = { select: () => query, eq: () => query, order: () => query,
-            limit: async () => ({ data: [] }), maybeSingle: async () => ({ data: {} }) };
+            limit: async () => { warmReads.push(table); return { data: [] }; },
+            maybeSingle: async () => { warmReads.push(table); return { data: savedPreferences }; },
+            upsert({ user_id, ...values }) {
+              assert.equal(user_id, viewer.id);
+              preferenceWrites.push(values);
+              return { select: () => ({ single: async () => {
+                if (rejectPreferenceWrite) return { error: new Error('test write failure') };
+                savedPreferences = { ...savedPreferences, ...values };
+                return { data: savedPreferences };
+              } }) };
+            } };
           return query;
         }
       }
     });
-    return { controller, warmPage };
+    warmPreferencesTabs.push(controller);
+    return { controller, warmPage, inputs };
   }
   const replies = warmNotificationTab('replies');
   const following = warmNotificationTab('following');
   await Promise.all([replies.controller.initNotificationsPage(), following.controller.initNotificationsPage()]);
-  await indexLock;
-  assert.deepEqual(warmReads, ['notification_preferences', 'notification_preferences', 'notification_deliveries']);
+  await Promise.all([indexLock, preferencesLock]);
+  assert.deepEqual(warmReads.slice().sort(), ['notification_deliveries', 'notification_preferences']);
   assert.equal(replies.warmPage.innerHTML, '<existing-notification-cards>');
   assert.equal(replies.controller.getWarmStartState().filter, 'replies');
   assert.equal(following.controller.getWarmStartState().filter, 'following');
@@ -594,17 +628,49 @@ try {
   snapshot.fetchedAt -= 2000;
   notificationCache.set(indexKey, new Response(JSON.stringify(snapshot)));
   await following.controller.refreshNotificationsPage({ scheduled: true });
-  assert.equal(warmReads.length, 3, 'A delayed poll reuses the same cycle response');
+  assert.equal(warmReads.length, 2, 'A delayed poll reuses the same cycle response');
   await replies.controller.refreshNotificationsPage();
-  assert.equal(warmReads.length, 4, 'A return to the feed bypasses a response from before the return');
+  assert.equal(warmReads.length, 3, 'A return to the feed bypasses a response from before the return');
   notificationCache.set(`${indexKey}/revision`, new Response(JSON.stringify('read action')));
   await Promise.all([replies.controller.refreshNotificationsPage({ scheduled: true }),
     following.controller.refreshNotificationsPage({ scheduled: true })]);
-  assert.equal(warmReads.length, 5, 'Both tabs share one new read after an invalidation');
+  assert.equal(warmReads.length, 4, 'Both tabs share one new read after an invalidation');
   const replacement = await notificationCache.get(indexKey).clone().json();
   notificationCache.set(indexKey, new Response(JSON.stringify({ ...replacement, userId: 'another-viewer' })));
   await replies.controller.refreshNotificationsPage({ scheduled: true });
-  assert.equal(warmReads.length, 6, 'The same browser never reuses a different viewer’s index');
+  assert.equal(warmReads.length, 5, 'The same browser never reuses a different viewer’s index');
+
+  function togglePreference(tab, position, checked) {
+    tab.inputs[position].checked = checked;
+    tab.controller.handleNotificationsPagePreferenceChange({ target: { closest: () => tab.inputs[position] } });
+  }
+  for (const tab of [replies, following]) {
+    assert.deepEqual(tab.inputs.map(input => input.checked), [false, true]);
+    assert(tab.inputs.every(input => !input.disabled));
+  }
+  togglePreference(replies, 0, true);
+  togglePreference(following, 1, false);
+  assert(replies.inputs[0].disabled && following.inputs[1].disabled);
+  await preferencesLock;
+  for (const tab of [replies, following]) {
+    tab.controller.applyNotificationPreferences(preferenceSnapshots[0]);
+    tab.controller.applyNotificationPreferences({ ...preferenceSnapshots[0], userId: 'another-viewer', version: Date.now() + 99 });
+    assert.deepEqual(tab.inputs.map(input => input.checked), [true, false]);
+    assert(tab.inputs.every(input => !input.disabled));
+  }
+  assert.deepEqual(preferenceWrites, [{ notify_new_movies: true }, { notify_new_followers: false }]);
+  rejectPreferenceWrite = true;
+  const originalError = console.error;
+  try {
+    console.error = () => {};
+    togglePreference(replies, 0, false);
+    await preferencesLock;
+  } finally {
+    console.error = originalError;
+  }
+  assert.deepEqual(replies.inputs.map(input => input.checked), [true, false]);
+  assert.equal(preferenceSnapshots.length, 2, 'A rejected save is never sent to other tabs');
+  assert.equal(warmReads.filter(read => read === 'notification_preferences').length, 1);
 
   const itemsSource = (await readFile(new URL('../notifications-page.js', import.meta.url), 'utf8'))
     .replace('export function createNotificationsPageController', 'function createNotificationsPageController')

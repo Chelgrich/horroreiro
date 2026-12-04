@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Share notification preferences across tabs
+
+- Notification tabs for the same viewer reuse recently confirmed preferences. The save response carries the complete settings row and publishes it to other tabs. Each tab keeps its own pending switch values until the save finishes.
+
 ## 2026-12-04 — Share the first notifications page across tabs
 
 - Cold notification tabs for the same viewer reuse the initial index and first 24 card payloads for up to a minute. Reusing an older snapshot starts a background index check after the first cards are visible. Read and clear actions invalidate the initial snapshot along with the other shared feed data.

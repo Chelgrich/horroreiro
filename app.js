@@ -7824,6 +7824,7 @@ async function loadAccountHeaderController() {
   if (notificationsUnreadChannel) {
     notificationsUnreadChannel.onmessage = ({ data }) => {
       if (data?.kind === 'snapshot') applyNotificationsUnreadSnapshot(data);
+      else if (data?.kind === 'preferences') notificationsPageController?.applyNotificationPreferences(data.snapshot);
       else applyNotificationsUnreadChange(data);
     };
   }
@@ -17039,6 +17040,7 @@ function getNotificationsPageControllerContext() {
     },
     refreshNotificationsUnreadCount,
     commitNotificationsUnreadChange,
+    broadcastNotificationPreferences: snapshot => notificationsUnreadChannel?.postMessage({ kind: 'preferences', snapshot }),
     withNotificationBrowserLock
   };
 }
