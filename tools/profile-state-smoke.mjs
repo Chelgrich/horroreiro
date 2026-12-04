@@ -21,6 +21,7 @@ const client = { from(table) {
     eq: (key, value) => { query[key] = value; return chain; },
     in: (key, value) => { query[key] = value; return chain; },
     order: () => chain,
+    limit: count => { query.limit = count; return chain; },
     single: () => chain,
     maybeSingle: () => chain,
     insert: row => { query.insert = row; return chain; },
@@ -73,25 +74,35 @@ await follows.fetchFollowNotificationPreferences({ followerId: 'alice', profileI
 assert.deepEqual(queries.slice(-3).map(query => query.following_id.length), [100, 100, 5]);
 const pending = deferred();
 result = pending.promise;
-const oldRead = follows.fetchProfileFollowRows({ followerId: 'alice' });
+const oldRead = follows.fetchProfileFollowing({ followerId: 'alice', followingId: 'old' });
 await Promise.resolve();
 viewer = { id: 'bob' };
-assert.equal(follows.isCurrentUserFollowingProfile('old'), false);
+assert.equal(follows.getCurrentUserProfileFollowStatus('old'), null);
 pending.resolve({ data: [{ following_id: 'old' }], error: null });
 await oldRead;
-assert.equal(follows.isCurrentUserFollowingProfile('old'), false, 'Old viewer reads cannot replace current membership');
+assert.equal(follows.getCurrentUserProfileFollowStatus('old'), null, 'Old viewer reads cannot replace current membership');
 result = { data: [{ following_id: 'friend' }], error: null };
-await follows.fetchProfileFollowRows({ followerId: 'bob', includeCreatedAt: true });
-assert(follows.isCurrentUserFollowingProfile('friend'));
+assert.equal((await follows.fetchProfileFollowRows({ followerId: 'bob' })).length, 1);
+assert.equal(queries.at(-1).columns, 'following_id, created_at');
+assert.equal(follows.getCurrentUserProfileFollowStatus('friend'), null);
+await follows.fetchProfileFollowing({ followerId: 'bob', followingId: 'friend' });
+assert.deepEqual(queries.at(-1), { table: 'user_profile_follows', columns: 'following_id', follower_id: 'bob', following_id: 'friend', limit: 1 });
+assert.equal(follows.getCurrentUserProfileFollowStatus('friend'), true);
+result = { data: null, error: Error('offline') };
+await assert.rejects(follows.fetchProfileFollowing({ followerId: 'bob', followingId: 'friend' }), /offline/);
+assert.equal(follows.getCurrentUserProfileFollowStatus('friend'), true, 'An unsuccessful read preserves known membership');
+result = { data: [], error: null };
+await follows.fetchProfileFollowing({ followerId: 'bob', followingId: 'missing' });
+assert.equal(follows.getCurrentUserProfileFollowStatus('missing'), false);
 const late = deferred();
 result = late.promise;
-const staleRead = follows.fetchProfileFollowRows({ followerId: 'bob' });
+const staleRead = follows.fetchProfileFollowing({ followerId: 'bob', followingId: 'friend' });
 await Promise.resolve();
 result = { data: null, error: null };
 assert.equal(await follows.setProfileFollowing({ followerId: 'bob', followingId: 'friend', isFollowing: false }), true);
 late.resolve({ data: [{ following_id: 'friend' }], error: null });
 await staleRead;
-assert.equal(follows.isCurrentUserFollowingProfile('friend'), false, 'A pending read cannot undo a confirmed unfollow');
+assert.equal(follows.getCurrentUserProfileFollowStatus('friend'), false, 'A pending read cannot undo a confirmed unfollow');
 const beforeStaleWrite = queries.length;
 assert.equal(await follows.setProfileFollowing({ followerId: 'alice', followingId: 'other', isFollowing: true }), false);
 assert.equal(queries.length, beforeStaleWrite, 'A stale actor must not start a write');
@@ -102,17 +113,17 @@ await Promise.resolve();
 viewer = { id: 'carol' };
 writing.resolve({ data: null, error: null });
 assert.equal(await oldWrite, false);
-assert.equal(follows.isCurrentUserFollowingProfile('other'), false);
+assert.equal(follows.getCurrentUserProfileFollowStatus('other'), null);
 result = { data: null, error: Error('offline') };
 await assert.rejects(follows.setProfileFollowing({ followerId: 'carol', followingId: 'other', isFollowing: true }), /offline/);
-assert.equal(follows.isCurrentUserFollowingProfile('other'), false);
+assert.equal(follows.getCurrentUserProfileFollowStatus('other'), null);
 result = { data: null, error: null };
 assert.equal(await follows.setProfileFollowing({ followerId: 'carol', followingId: 'other', isFollowing: true }), true);
-assert(follows.isCurrentUserFollowingProfile('other'));
+assert(follows.getCurrentUserProfileFollowStatus('other'));
 viewer = null;
 follows.resetCurrentUserFollows();
 viewer = { id: 'carol' };
-assert.equal(follows.isCurrentUserFollowingProfile('other'), false, 'Logout clears even a return to the same viewer');
+assert.equal(follows.getCurrentUserProfileFollowStatus('other'), null, 'Logout clears even a return to the same viewer');
 // The page must not render a departed viewer's private follow/preferences result.
 const previousDocument = globalThis.document;
 globalThis.document = { title: '' };

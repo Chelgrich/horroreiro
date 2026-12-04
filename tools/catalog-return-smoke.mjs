@@ -42,7 +42,6 @@ for (const result of ['allowed', 'denied', 'superseded']) {
     },
     catalogCardController: createCatalogCardController({ getIsAdmin: () => sandbox.isAdmin }),
     loadCurrentUserProfile: () => profile,
-    fetchCurrentUserProfileFollows: () => new Promise(() => {}),
     supabaseClient: { rpc(name) { assert.equal(name, 'is_admin'); return permission; } },
     withAuthRequestTimeout: promise => promise,
     window: {}, shouldPreferRussianPosters: () => true,
@@ -55,7 +54,7 @@ for (const result of ['allowed', 'denied', 'superseded']) {
   assert.deepEqual(events, [], 'Wait for the profile preference before making the catalog ready');
   finishProfile(true);
   await startup;
-  assert.deepEqual(events, ['profile'], 'Catalog readiness must not wait for follows or editor verification');
+  assert.deepEqual(events, ['profile'], 'Catalog readiness must not wait for editor verification');
   assert.equal(controls.has('can-edit-catalog'), false);
   assert.equal(actions, null);
   isCurrent = result !== 'superseded';

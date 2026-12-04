@@ -72,12 +72,7 @@ export function createFollowingPageController(context = {}) {
       return [];
     }
 
-    const rows = await (await loadProfileFollowActions()).fetchProfileFollowRows({
-      followerId,
-      includeCreatedAt: true
-    });
-
-    return rows;
+    return (await loadProfileFollowActions()).fetchProfileFollowRows({ followerId });
   }
 
   async function fetchFollowingPageNotificationPreferences(followerId, profileIds = []) {

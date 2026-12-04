@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Load follows on the pages that use them
+
+- Session restoration no longer loads follow rows. `/following` reads its ordered list once. Another viewer's profile checks only its own follow relationship in parallel with profile activity. The profile button waits for that result and allows a retry if the first check fails.
+
 ## 2026-12-04 — Skip revision waits after a cold catalog timeout
 
 - When the combined first-page read fails and there is no cached index to verify, request the first 40 movies directly while session restoration continues. Keep those cards visible while a separate full index read supplies the filters and pagination. The unversioned reads are not joined or saved as a verified shared index. Existing shared and same-tab revision checks keep their normal behavior.

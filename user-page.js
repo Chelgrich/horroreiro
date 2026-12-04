@@ -8,7 +8,8 @@ const USER_PAGE_DATA_CACHE_MAX_ENTRIES = 12;
 export function createUserPageController(context = {}) {
   const {
     userPage = null,
-    isCurrentUserFollowingProfile,
+    getCurrentUserProfileFollowStatus,
+    fetchProfileFollowing,
     setProfileFollowing,
     openAuthModal,
     showAuthMessage,
@@ -80,6 +81,23 @@ export function createUserPageController(context = {}) {
     }
   }
 
+  async function refreshUserPageProfileFollow(followingId) {
+    const followerId = String(getCurrentUser()?.id || '');
+    if (!shouldUseAuthenticatedUi() || !followerId || !followingId || followerId === followingId) return;
+    const requestKey = `${followerId}:${followingId}`;
+    if (userPageFollowRequestProfileIds.has(requestKey)) return;
+    userPageFollowRequestProfileIds.add(requestKey);
+    syncUserPageFollowButtonState(followingId);
+    try {
+      await fetchProfileFollowing({ followerId, followingId });
+    } catch (error) {
+      console.warn('Ошибка проверки отслеживания профиля:', error);
+    } finally {
+      userPageFollowRequestProfileIds.delete(requestKey);
+      syncUserPageFollowButtonState(followingId);
+    }
+  }
+
   async function toggleUserPageProfileFollow(profileId) {
     const followingId = String(profileId || '').trim();
     if (!followingId) return;
@@ -91,7 +109,8 @@ export function createUserPageController(context = {}) {
     }
     const requestKey = `${followerId}:${followingId}`;
     if (followingId === followerId || userPageFollowRequestProfileIds.has(requestKey)) return;
-    const wasFollowing = isCurrentUserFollowingProfile(followingId);
+    const wasFollowing = getCurrentUserProfileFollowStatus(followingId);
+    if (wasFollowing === null) return refreshUserPageProfileFollow(followingId);
     userPageFollowRequestProfileIds.add(requestKey);
     syncUserPageFollowButtonState(followingId);
     try {
@@ -143,6 +162,19 @@ export function createUserPageController(context = {}) {
     return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(hint.content) ? hint.content : null;
   }
 
+  function getUserPageFollowButtonState(profileId) {
+    const viewerId = getCurrentUser()?.id;
+    const isAuthenticated = Boolean(shouldUseAuthenticatedUi() && viewerId);
+    const isFollowing = isAuthenticated ? getCurrentUserProfileFollowStatus(profileId) : false;
+    const isBusy = userPageFollowRequestProfileIds.has(`${viewerId}:${profileId}`);
+    const label = isFollowing === null ? (isBusy ? 'Проверяем…' : 'Проверить')
+      : (isFollowing ? 'Отслеживается' : 'Отслеживать');
+    const title = !isAuthenticated ? 'Войти, чтобы отслеживать профиль'
+      : isFollowing === null ? 'Проверить отслеживание профиля'
+      : isFollowing ? 'Больше не отслеживать профиль' : 'Отслеживать профиль';
+    return { isFollowing, isBusy, label, title };
+  }
+
   function getUserPageFollowButtonHtml(profile) {
     const profileId = String(profile?.id || '').trim();
 
@@ -150,13 +182,7 @@ export function createUserPageController(context = {}) {
       return '';
     }
 
-    const isAuthenticated = Boolean(shouldUseAuthenticatedUi() && getCurrentUser()?.id);
-    const isFollowing = isAuthenticated && isCurrentUserFollowingProfile(profileId);
-    const isBusy = userPageFollowRequestProfileIds.has(`${getCurrentUser()?.id || ''}:${profileId}`);
-    const buttonLabel = isFollowing ? 'Отслеживается' : 'Отслеживать';
-    const buttonTitle = isAuthenticated
-      ? (isFollowing ? 'Больше не отслеживать профиль' : 'Отслеживать профиль')
-      : 'Войти, чтобы отслеживать профиль';
+    const { isFollowing, isBusy, label, title } = getUserPageFollowButtonState(profileId);
 
     return `
       <div class="user-page-follow-actions">
@@ -164,11 +190,11 @@ export function createUserPageController(context = {}) {
           type="button"
           class="secondary-button secondary-button-compact user-page-follow-button${isFollowing ? ' is-following' : ''}"
           data-user-page-follow-profile-id="${escapeHtml(profileId)}"
-          aria-pressed="${isFollowing ? 'true' : 'false'}"
-          title="${escapeHtml(buttonTitle)}"
+          ${isFollowing === null ? '' : `aria-pressed="${isFollowing}"`}
+          title="${escapeHtml(title)}"
           ${isBusy ? 'disabled' : ''}
         >
-          ${escapeHtml(buttonLabel)}
+          ${escapeHtml(label)}
         </button>
       </div>
     `;
@@ -187,17 +213,13 @@ export function createUserPageController(context = {}) {
       return;
     }
 
-    const isAuthenticated = Boolean(shouldUseAuthenticatedUi() && getCurrentUser()?.id);
-    const isFollowing = isAuthenticated && isCurrentUserFollowingProfile(normalizedProfileId);
-    const isBusy = userPageFollowRequestProfileIds.has(`${getCurrentUser()?.id || ''}:${normalizedProfileId}`);
-
+    const { isFollowing, isBusy, label, title } = getUserPageFollowButtonState(normalizedProfileId);
     button.disabled = isBusy;
-    button.classList.toggle('is-following', isFollowing);
-    button.setAttribute('aria-pressed', isFollowing ? 'true' : 'false');
-    button.title = isAuthenticated
-      ? (isFollowing ? 'Больше не отслеживать профиль' : 'Отслеживать профиль')
-      : 'Войти, чтобы отслеживать профиль';
-    button.textContent = isFollowing ? 'Отслеживается' : 'Отслеживать';
+    button.classList.toggle('is-following', isFollowing === true);
+    if (isFollowing === null) button.removeAttribute('aria-pressed');
+    else button.setAttribute('aria-pressed', String(isFollowing));
+    button.title = title;
+    button.textContent = label;
   }
 
   function syncUserPageMainTitle(profile = null) {
@@ -1292,6 +1314,7 @@ export function createUserPageController(context = {}) {
         const cachedData = readUserPageDataCacheEntry(handle);
 
         if (cachedData) {
+          void refreshUserPageProfileFollow(cachedData.profile.id);
           renderUserPage(cachedData);
           const needsSummary = !cachedData.summary || !isPageDependencySnapshotFresh(cachedData.summary.dependencySnapshot);
           const summaryRequest = needsSummary ? requestUserPageSummary(cachedData.profile.id) : Promise.resolve(cachedData.summary);
@@ -1313,6 +1336,7 @@ export function createUserPageController(context = {}) {
         return;
       }
 
+      void refreshUserPageProfileFollow(profile.id);
       const ranksRequest = requestUserPageActivityRanks(profile.id);
       const summaryRequest = requestUserPageSummary(profile.id);
       const data = await fetchPublicUserPageData(profile, profile.id === hintedProfileId ? earlyPreview : null);

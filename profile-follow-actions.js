@@ -22,13 +22,13 @@ export function createProfileFollowActions(context = {}) {
   function getCurrentFollows() {
     const viewerId = normalizeId(getCurrentUser()?.id);
     if (currentFollows?.viewerId !== viewerId) {
-      currentFollows = { viewerId, ids: new Set(), readVersion: 0, mutationVersion: 0 };
+      currentFollows = { viewerId, statuses: new Map(), readVersion: 0, mutationVersion: 0 };
     }
     return currentFollows;
   }
 
-  function isCurrentUserFollowingProfile(profileId) {
-    return getCurrentFollows().ids.has(normalizeId(profileId));
+  function getCurrentUserProfileFollowStatus(profileId) {
+    return getCurrentFollows().statuses.get(normalizeId(profileId)) ?? null;
   }
 
   async function setProfileFollowing({ followerId, followingId, isFollowing }) {
@@ -41,8 +41,7 @@ export function createProfileFollowActions(context = {}) {
     });
     if (!result.ok || getCurrentFollows() !== state) return false;
     state.mutationVersion += 1;
-    if (isFollowing) state.ids.add(targetId);
-    else state.ids.delete(targetId);
+    state.statuses.set(targetId, isFollowing);
     return true;
   }
 
@@ -66,7 +65,7 @@ export function createProfileFollowActions(context = {}) {
     )];
   }
 
-  async function fetchProfileFollowRows({ followerId, includeCreatedAt = false } = {}) {
+  async function fetchProfileFollowRows({ followerId } = {}) {
     const client = requireSupabaseClient();
     const normalizedFollowerId = normalizeId(followerId);
 
@@ -74,29 +73,33 @@ export function createProfileFollowActions(context = {}) {
       return [];
     }
 
+    const { data, error } = await client
+      .from('user_profile_follows')
+      .select('following_id, created_at')
+      .eq('follower_id', normalizedFollowerId)
+      .order('created_at', { ascending: false });
+    throwIfSupabaseError(error);
+    return data || [];
+  }
+
+  async function fetchProfileFollowing({ followerId, followingId }) {
     const state = getCurrentFollows();
+    const actorId = normalizeId(followerId);
+    const targetId = normalizeId(followingId);
+    if (!actorId || !targetId || actorId === targetId || state.viewerId !== actorId) return;
     const readVersion = ++state.readVersion;
     const mutationVersion = state.mutationVersion;
-
-    let query = client
+    const { data, error } = await requireSupabaseClient()
       .from('user_profile_follows')
-      .select(includeCreatedAt ? 'following_id, created_at' : 'following_id')
-      .eq('follower_id', normalizedFollowerId);
-
-    if (includeCreatedAt) {
-      query = query.order('created_at', { ascending: false });
-    }
-
-    const { data, error } = await query;
-
+      .select('following_id')
+      .eq('follower_id', actorId)
+      .eq('following_id', targetId)
+      .limit(1);
     throwIfSupabaseError(error);
-
-    if (getCurrentFollows() === state && state.viewerId === normalizedFollowerId &&
+    if (getCurrentFollows() === state &&
         state.readVersion === readVersion && state.mutationVersion === mutationVersion) {
-      state.ids = new Set((data || []).map(row => normalizeId(row.following_id)).filter(Boolean));
+      state.statuses.set(targetId, Boolean(data?.length));
     }
-
-    return data || [];
   }
 
   async function followProfile({ followerId, followingId }) {
@@ -228,10 +231,11 @@ export function createProfileFollowActions(context = {}) {
   }
 
   return {
-    isCurrentUserFollowingProfile,
+    getCurrentUserProfileFollowStatus,
     resetCurrentUserFollows,
     setProfileFollowing,
     fetchFollowNotificationPreferences,
+    fetchProfileFollowing,
     fetchProfileFollowRows,
     updateFollowNotificationPreference
   };

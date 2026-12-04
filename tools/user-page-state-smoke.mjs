@@ -22,7 +22,10 @@ let pendingWrite;
 let writeError;
 const writes = [];
 const messages = [];
-const follows = new Set();
+let followStatus = null;
+let finishFollowCheck;
+const followCheck = new Promise(resolve => { finishFollowCheck = resolve; });
+const followChecks = [];
 const metadata = [];
 const documentEvents = {};
 const windowEvents = {};
@@ -52,7 +55,8 @@ const context = {
   getUserPageAdminPasswordPanelHtml: () => '', setUserPageDocumentMeta: row => metadata.push(row),
   getUserPageMovieRailHtml: () => '', bindUserPageRailControls() {},
   getDataMutationStamp: () => 'stamp', getPageDependencySnapshot: () => ({}), isPageDependencySnapshotFresh: () => true,
-  isCurrentUserFollowingProfile: id => follows.has(id),
+  getCurrentUserProfileFollowStatus: () => followStatus,
+  fetchProfileFollowing: options => { followChecks.push(options); return followCheck; },
   setProfileFollowing: async options => { writes.push(options); await pendingWrite; if (writeError) throw writeError; return true; },
   openAuthModal() {}, showAuthMessage() {}, showAppMessage: (...args) => messages.push(args)
 };
@@ -69,6 +73,13 @@ try {
   const controller = createUserPageController(context);
   await controller.initUserPage();
   assert.equal(typeof events.click, 'function', 'The profile owner must bind its own actions');
+  assert.deepEqual(followChecks, [{ followerId: 'viewer', followingId: 'other' }]);
+  assert.match(page.innerHTML, /Проверяем…/, 'Profile renders while the follow check is pending');
+  await events.click(followEvent());
+  assert.equal(writes.length, 0, 'Unknown membership must not trigger a write');
+  followStatus = false;
+  finishFollowCheck();
+  await new Promise(setImmediate);
   const rankAttributes = new Map();
   const rankTarget = {
     dataset: { userPageRankTitle: 'Fixture rank' },
@@ -332,10 +343,10 @@ await Promise.resolve();
 bridge.currentUser = { id: 'second' };
 resolveMutation();
 assert.equal(await afterWrite, false);
-assert.equal(actions.isCurrentUserFollowingProfile('other'), false, 'A completed old write must not modify new viewer membership');
+assert.equal(actions.getCurrentUserProfileFollowStatus('other'), null, 'A completed old write must not modify new viewer membership');
 delayMutation = false;
 assert.equal(await bridge.setProfileFollowing({ followerId: 'second', followingId: 'other', isFollowing: true }), true);
-assert(actions.isCurrentUserFollowingProfile('other'));
+assert(actions.getCurrentUserProfileFollowStatus('other'));
 assert.equal(await bridge.setProfileFollowing({ followerId: 'second', followingId: 'other', isFollowing: false }), true);
-assert.equal(actions.isCurrentUserFollowingProfile('other'), false);
+assert.equal(actions.getCurrentUserProfileFollowStatus('other'), false);
 console.log('User page state smoke passed.');

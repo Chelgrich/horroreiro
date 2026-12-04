@@ -256,7 +256,7 @@ Profile ranking note:
 
 `profile-settings-actions.js` owns Supabase/Auth/Storage writes for display-name availability/saving, poster preferences, password verification/update, avatar upload/delete, and `profiles.avatar_url`. Write methods require the captured user ID to match the active viewer; nickname saving repeats that check between availability, Auth and profile operations. The UI controller delegates these writes and never uses the Supabase client directly. Ambiguous avatar profile-write failures retain uploaded files; old avatar removal follows confirmed replacement/clear only.
 
-`profile-follow-actions.js` is lazy-loaded when profile follow data or mutations are needed. It owns Supabase reads/writes for `user_profile_follows` and `user_follow_notification_preferences`, current-viewer membership, read/mutation versions, and `setProfileFollowing`. Raw follow/unfollow writes stay private so callers cannot bypass membership synchronization. Account transitions reset this owner; reads cannot replace another viewer's state or undo a newer confirmed write. Failed refreshes retain known membership. `following-page.js` owns the `/following` UI, viewer-scoped request guards and load versions, captures actors before lazy action loading, and registers auth refresh before the initial read. `app.js` only supplies the live viewer and delegates operations; page modules keep auth gates and feedback.
+`profile-follow-actions.js` is lazy-loaded by the following and user pages for reads and mutations. `/following` does one ordered list read. `user-page.js` checks one relationship for the viewed profile and renders the result independently of the activity data. Shared session startup loads neither. `profile-follow-actions.js` owns current-viewer follow statuses and `setProfileFollowing`. Account transitions reset the statuses, reads cannot undo a confirmed write, and failed checks preserve known status. Page modules keep auth gates, pending state, and feedback.
 
 `letterboxd-import.js` is lazy-loaded only when importing Letterboxd ratings.
 
@@ -360,11 +360,10 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Load profile follows on pages that show them. Reuse the list read on the following page and fetch one target's status on an individual profile.
-2. Reuse the saved poster preference for the same catalog viewer while the live profile loads. Check whether it changed and preserve the mounted image until its replacement is decoded.
-3. Load ordinary catalog pages in 40-row windows with an exact total. Request the complete index when required by search, filters or sorting.
-4. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
-5. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
+1. Reuse the saved poster preference for the same catalog viewer while the live profile loads. Check whether it changed and preserve the mounted image until its replacement is decoded.
+2. Load ordinary catalog pages in 40-row windows with an exact total. Request the complete index when required by search, filters or sorting.
+3. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
+4. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
 
 Completed performance priorities:
 
@@ -376,6 +375,7 @@ Completed performance priorities:
 6. Completed. Revalidate current-build CSS with ETags and return a bodyless `304` on matching requests.
 7. Completed. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
 8. Completed. Fall straight back to the first 40 movies when the combined RPC times out on a cold open.
+9. Completed. Load the follow list once on `/following` and one relationship on another viewer's profile.
 
 Earlier optimization work:
 

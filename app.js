@@ -12867,11 +12867,10 @@ async function loadCurrentSessionData(isCurrent) {
   if (isCatalog) container?.classList.remove('can-edit-catalog');
 
   const profileReady = loadCurrentUserProfile();
-  const followsReady = fetchCurrentUserProfileFollows();
   const adminReady = profileReady.then(hasAdminRole => {
     if (hasAdminRole && isCurrent()) return verifyCurrentUserAdmin(isCurrent);
   });
-  await (isCatalog ? profileReady : Promise.all([adminReady, followsReady]));
+  await (isCatalog ? profileReady : adminReady);
   if (!isCurrent()) return;
 
   window.HorroreiroMoviePoster?.showServerPoster(shouldPreferRussianPosters());
@@ -16126,29 +16125,15 @@ function isOwnUserProfile(profile) {
   );
 }
 
-function isCurrentUserFollowingProfile(profileId) {
-  if (!shouldUseAuthenticatedUi()) return false;
-  // A failed lazy import leaves no known follows; the write path retries loading it.
-  if (!profileFollowActions) return false;
-  return profileFollowActions.isCurrentUserFollowingProfile(profileId);
+function getCurrentUserProfileFollowStatus(profileId) {
+  return profileFollowActions?.getCurrentUserProfileFollowStatus(profileId) ?? null;
 }
 
-async function fetchCurrentUserProfileFollows() {
+async function fetchProfileFollowing({ followerId, followingId }) {
   const { isCurrent } = getAuthSessionController().captureSession();
-  if (!shouldUseAuthenticatedUi() || !currentUser?.id) {
-    return;
-  }
-  const followerId = currentUser.id;
-
-  try {
-    const actions = await loadProfileFollowActions();
-    if (!isCurrent() || currentUser?.id !== followerId) return;
-    await actions.fetchProfileFollowRows({ followerId });
-  } catch (error) {
-    if (!isCurrent()) return;
-    console.warn('Ошибка загрузки отслеживаемых профилей:', error);
-    return;
-  }
+  const actions = await loadProfileFollowActions();
+  if (!isCurrent() || currentUser?.id !== followerId) return;
+  await actions.fetchProfileFollowing({ followerId, followingId });
 }
 
 function getUserPageAdminPasswordPanelHtml(profile) {
@@ -16821,7 +16806,8 @@ async function setProfileFollowing({ followerId, followingId, isFollowing }) {
 function getUserPageControllerContext() {
   return {
     userPage,
-    isCurrentUserFollowingProfile,
+    getCurrentUserProfileFollowStatus,
+    fetchProfileFollowing,
     setProfileFollowing,
     openAuthModal,
     showAuthMessage,
