@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Share the first notifications page across tabs
+
+- Cold notification tabs for the same viewer reuse the initial index and first 24 card payloads for up to a minute. Reusing an older snapshot starts a background index check after the first cards are visible. Read and clear actions invalidate the initial snapshot along with the other shared feed data.
+
 ## 2026-12-04 — Share notification author profiles across tabs
 
 - Notification cards reuse the public name, handle and avatar rows for matching author IDs. The lock and short-lived browser cache cover only profiles missing from a tab's existing profile cache. Reads on other pages keep their existing behavior.

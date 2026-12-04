@@ -498,6 +498,7 @@ try {
     },
     getCurrentUser: () => viewer, shouldUseAuthenticatedUi: () => Boolean(viewer),
     hasWarmStartedPageDom: () => false, bindSharedAuthStateListener() {},
+    withNotificationBrowserLock: (_resource, _viewer, task) => task(false),
     async restoreSession({ onViewerRestored }) {
       viewer = { id: 'viewer' };
       onViewerRestored(viewer);
@@ -513,6 +514,7 @@ try {
     bindUserPageRailControls() {}, refreshNotificationsUnreadCount() {}
   });
   const initialization = notifications.initNotificationsPage();
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(notificationReads, ['notification_preferences', 'get_notifications_start']);
   const index = Array.from({ length: 80 }, (_, i) => ({
     event_id: String(i).padStart(2, '0'),
@@ -607,17 +609,18 @@ try {
   const itemsSource = (await readFile(new URL('../notifications-page.js', import.meta.url), 'utf8'))
     .replace('export function createNotificationsPageController', 'function createNotificationsPageController')
     .replace('    initNotificationsPage,',
-      '    readItemsForTest: ids => fetchNotificationItems(viewer, ids),\n    hydrateNotificationActors,\n    initNotificationsPage,');
+      '    readItemsForTest: ids => fetchNotificationItems(viewer, ids),\n    readStartForTest: () => fetchNotificationsStart(viewer, true),\n    hydrateNotificationActors,\n    initNotificationsPage,');
   const itemsSandbox = vm.createContext({ caches: globalThis.caches, Response });
   vm.runInContext(itemsSource, itemsSandbox);
   const itemReads = [];
+  const startReads = [];
   let itemsLock = Promise.resolve();
   function notificationItemTab(userId, profileData) {
     const controller = itemsSandbox.createNotificationsPageController({
       getCurrentUser: () => ({ id: userId }), shouldUseAuthenticatedUi: () => true,
       hasWarmStartedPageDom: () => false,
       withNotificationBrowserLock(resource, viewerId, task) {
-        assert(['horroreiro-notification-items', 'horroreiro-notification-actors'].includes(resource));
+        assert(['horroreiro-notification-items', 'horroreiro-notification-actors', 'horroreiro-notification-start'].includes(resource));
         assert.equal(viewerId, userId);
         const request = itemsLock.then(() => task(true));
         itemsLock = request.catch(() => {});
@@ -625,13 +628,17 @@ try {
       },
       fetchPublicProfilesByIds: profileData?.fetchPublicProfilesByIds,
       supabaseClient: { async rpc(name, { p_event_ids: ids }, options) {
-        assert.equal(name, 'get_notification_items');
         assert.equal(options.get, true);
+        if (name === 'get_notifications_start') {
+          startReads.push(userId);
+          return { data: { index, rows, movies: [], reviews: [], comments: [] }, error: null };
+        }
+        assert.equal(name, 'get_notification_items');
         itemReads.push([userId, ...ids]);
-        const rows = Array.from(ids, id => ({ event_id: id, notification_events: {
+        const itemRows = Array.from(ids, id => ({ event_id: id, notification_events: {
           type: 'comment_reply', movie_id: 'film', entity_id: 'comment'
         } }));
-        return { data: { rows, movies: [{ id: 'film' }], reviews: [],
+        return { data: { rows: itemRows, movies: [{ id: 'film' }], reviews: [],
           comments: [{ id: 'comment', comment_text: 'Visible excerpt' }] }, error: null };
       } }
     });
@@ -688,6 +695,23 @@ try {
   assert.equal(updated.actor.display_name, 'Current author', 'A shared response never replaces the tab’s profile cache');
   await notificationItemTab('another-viewer', notificationProfileData()).hydrateNotificationActors(notificationRows);
   assert.deepEqual(authorReads, ['public-author', 'public-author']);
+
+  const starts = await Promise.all([
+    firstItemTab.readStartForTest(), secondItemTab.readStartForTest()
+  ]);
+  assert.deepEqual(startReads, ['viewer']);
+  assert(starts.every(start => start.index.length === 80 && start.rows.length === 24 && !start.revalidate));
+  const startKey = '/notifications-start-v1';
+  const olderStart = await notificationCache.get(startKey).clone().json();
+  olderStart.fetchedAt -= 10000;
+  notificationCache.set(startKey, new Response(JSON.stringify(olderStart)));
+  assert((await secondItemTab.readStartForTest()).revalidate, 'Older startup data requests an index recheck');
+  assert.equal(startReads.length, 1);
+  notificationCache.set(`${indexKey}/revision`, new Response(JSON.stringify('read after startup')));
+  assert(!(await secondItemTab.readStartForTest()).revalidate);
+  assert.deepEqual(startReads, ['viewer', 'viewer'], 'The revision invalidates the first-page response');
+  await notificationItemTab('another-viewer').readStartForTest();
+  assert.deepEqual(startReads, ['viewer', 'viewer', 'another-viewer']);
 } finally {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;

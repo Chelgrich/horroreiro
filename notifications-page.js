@@ -9,6 +9,9 @@ const NOTIFICATION_ITEMS_LOCK_NAME = 'horroreiro-notification-items';
 const NOTIFICATION_ITEMS_CACHE_KEY = '/notifications-items-v1';
 const NOTIFICATION_ACTOR_LOCK_NAME = 'horroreiro-notification-actors';
 const NOTIFICATION_ACTOR_CACHE_KEY = '/notifications-actors-v1';
+const NOTIFICATION_START_LOCK_NAME = 'horroreiro-notification-start';
+const NOTIFICATION_START_CACHE_KEY = '/notifications-start-v1';
+const NOTIFICATION_START_REUSE_MS = 60000;
 // The timer callbacks for the same minute can arrive a few seconds apart.
 const NOTIFICATION_FEED_REUSE_MS = 5000;
 const NOTIFICATION_READ_DWELL_MS = 1300;
@@ -253,7 +256,8 @@ export function createNotificationsPageController(context = {}) {
       await cache.put(NOTIFICATION_INDEX_REVISION_KEY, new Response(JSON.stringify(revision)));
       await Promise.all([
         cache.delete(NOTIFICATION_INDEX_CACHE_KEY),
-        cache.delete(NOTIFICATION_ITEMS_CACHE_KEY)
+        cache.delete(NOTIFICATION_ITEMS_CACHE_KEY),
+        cache.delete(NOTIFICATION_START_CACHE_KEY)
       ]);
     } catch {
       // The local feed still applies the mutation directly.
@@ -374,12 +378,49 @@ export function createNotificationsPageController(context = {}) {
     });
   }
 
-  async function fetchNotificationsStart() {
-    const { data, error } = await supabaseClient.rpc('get_notifications_start', {}, { get: true });
-    if (error) throw error;
+  async function fetchNotificationsStart(actor, reuse) {
+    const readStart = async coordinated => {
+      if (viewer !== actor) return null;
+      const cache = coordinated ? await openSharedNotificationCache() : null;
+      const [snapshot, revision] = await Promise.all([
+        readSharedNotificationEntry(cache, NOTIFICATION_START_CACHE_KEY),
+        readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY)
+      ]);
+      if (viewer !== actor) return null;
+      const age = Date.now() - snapshot?.fetchedAt;
+      if (snapshot?.userId === actor.id && snapshot.revision === revision && Number.isFinite(snapshot.fetchedAt) &&
+          age >= 0 && age < NOTIFICATION_START_REUSE_MS &&
+          ['index', 'rows', 'movies', 'reviews', 'comments'].every(key => Array.isArray(snapshot.data?.[key])) &&
+          snapshot.data.index.length <= NOTIFICATIONS_HISTORY_LIMIT && snapshot.data.rows.length <= NOTIFICATIONS_PAGE_SIZE) {
+        return { data: snapshot.data, revalidate: age >= NOTIFICATION_FEED_REUSE_MS };
+      }
+
+      const { data, error } = await supabaseClient.rpc('get_notifications_start', {}, { get: true });
+      if (error) throw error;
+      if (viewer !== actor) return null;
+      if (cache) {
+        if (await readSharedNotificationEntry(cache, NOTIFICATION_INDEX_REVISION_KEY) !== revision) {
+          return { data, revalidate: true };
+        }
+        if (viewer !== actor) return null;
+        try {
+          await cache.put(NOTIFICATION_START_CACHE_KEY, new Response(JSON.stringify({
+            userId: actor.id, revision, fetchedAt: Date.now(), data
+          })));
+        } catch {
+          // The requesting tab can still use the RPC response.
+        }
+      }
+      return { data, revalidate: false };
+    };
+    const start = reuse
+      ? await withNotificationBrowserLock(NOTIFICATION_START_LOCK_NAME, actor.id, readStart)
+      : await readStart(false);
+    if (!start) return null;
     return {
-      index: sortNotificationItems(data.index.map(normalizeNotificationRow).filter(Boolean)),
-      rows: readNotificationItems(data)
+      index: sortNotificationItems(start.data.index.map(normalizeNotificationRow).filter(Boolean)),
+      rows: readNotificationItems(start.data),
+      revalidate: start.revalidate
     };
   }
 
@@ -1682,9 +1723,12 @@ export function createNotificationsPageController(context = {}) {
     }
 
     loadNotificationPreferences();
-    return runFeedRequest(async (actor, isCurrent) => {
-      const { index, rows } = await fetchNotificationsStart();
-      if (!isCurrent()) return;
+    const startingViewer = viewer;
+    let revalidate = false;
+    await runFeedRequest(async (actor, isCurrent) => {
+      const start = await fetchNotificationsStart(actor, !hasLoadedFeed);
+      if (!start || !isCurrent()) return;
+      const { index, rows } = start;
       const needed = getMissingVisibleIds(index, rows);
       const visibleIds = new Set(getFilteredNotificationIndex(index).slice(0, visibleLimit).map(entry => entry.id));
       const extraRows = needed.length ? await fetchNotificationItems(actor, needed) : [];
@@ -1695,8 +1739,10 @@ export function createNotificationsPageController(context = {}) {
       updateNotificationWindow(index, items);
       renderNotificationsPage();
       hasLoadedFeed = true;
+      revalidate = start.revalidate;
       void refreshNotificationsUnreadCount();
     });
+    if (revalidate && viewer === startingViewer) void refreshNotificationsPage();
   }
 
   function runFeedRequest(load, { background = false, onError } = {}) {
