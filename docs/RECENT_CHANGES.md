@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Measure startup profile transport
+
+- The existing opt-in `Server-Timing` response now covers GETs for `profiles`. The timing flag stays in the proxy, and ordinary requests have the same headers and access checks as before.
+
 ## 2026-12-04 — Show catalog posters during editor permission checks
 
 - Start catalog rendering as soon as the viewer profile and poster preference are available. Follows and the existing MFA-gated admin check can finish in parallel. Once the check succeeds, update the header and card action slots in place, keeping the poster elements mounted. Restored card controls stay hidden until the current session is confirmed.

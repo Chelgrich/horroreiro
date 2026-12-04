@@ -3,7 +3,7 @@ const REQUEST_HEADERS = ['authorization', 'apikey', 'content-type', 'accept', 'p
 const RESPONSE_HEADERS = ['content-type', 'content-range', 'range-unit', 'preference-applied', 'retry-after', 'www-authenticate'];
 const PERF_READ_PATHS = new Set([
   '/rest/v1/movies', '/rest/v1/movie_rating_stats', '/rest/v1/movie_poster_images',
-  '/rest/v1/rpc/get_profile_activity_preview', '/rest/v1/rpc/get_profile_activity_summary'
+  '/rest/v1/profiles', '/rest/v1/rpc/get_profile_activity_preview', '/rest/v1/rpc/get_profile_activity_summary'
 ]);
 
 function failure(status, message) {
