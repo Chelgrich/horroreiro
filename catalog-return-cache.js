@@ -142,6 +142,7 @@ export function getCatalogSessionSnapshotSignature(snapshot) {
     buildVersion: snapshot.buildVersion,
     dataMutationStamp: snapshot.dataMutationStamp || '',
     userId: snapshot.userId || null,
+    ...(snapshot.movieWindow ? { movieWindow: snapshot.movieWindow } : {}),
     movies: snapshot.movies || [],
     movieRatings: [...(snapshot.movieRatings || [])].sort(sortByMovieAndUser),
     movieRatingStats: [...(snapshot.movieRatingStats || [])].sort((firstItem, secondItem) =>

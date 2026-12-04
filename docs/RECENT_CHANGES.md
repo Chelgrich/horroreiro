@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-04 — Request catalog pages in groups of 40
+
+- The ordinary catalog reads up to 40 movies, an exact total and the catalog revisions from one public RPC. The timeout fallback requests the same range with an exact count. The browser requests the complete index on demand for search, filters, non-default sorting, grouped releases and existing editor pickers that use it.
+- A same-tab snapshot identifies which window it contains. The unchanged revision keeps those cards mounted. On a changed revision the browser fetches the visible window again, preserving pagination boundaries after inserts, deletes and release-order changes.
+
 ## 2026-12-04 — Start catalog posters with the viewer's saved preference
 
 - Once Supabase restores the catalog viewer, a matching saved poster preference lets the catalog render while the profile request continues. The live profile still drives the account header and permissions. If it changes the poster choice, update the mounted images and keep each visible bitmap until its replacement decodes. Unknown preferences still wait for the profile.

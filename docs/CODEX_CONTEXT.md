@@ -284,7 +284,7 @@ The full catalog index excludes external links. After each render, the catalog r
 
 On a new tab, the browser checks the shared public rating and review summaries after reading them from Cache Storage. The existing catalog revision response confirms each entry independently. A revision is captured before a complete paginated read, so checking it after the browser has fetched that entry confirms the read stayed within the same revision. The two queries use the public Supabase role. Cache misses keep the existing loading order for rating and review filters.
 
-`readCatalogLoadData()` checks the shared cache and starts the anonymous first-page or revision request during session restoration on a new catalog document. If the combined first-page read fails without a cached index, startup goes straight to the bounded movie query. A separate complete read supplies the index without merging unversioned ranges or publishing them to the shared cache. Catalog rendering can use the saved poster preference after the SDK restores the matching viewer. Otherwise, it waits for the profile. The live profile updates the account header, and confirmed editor access updates the mounted card actions. A restored snapshot can show its posters before those controls become visible. The same-tab path still revalidates the restored snapshot.
+Ordinary catalog startup and page navigation load at most 40 movies and an exact total. `get_catalog_page` returns the ordered range, total and revisions from the same SQL snapshot. The bounded fallback reads those rows with PostgREST's exact count. A catalog window is identified separately from the complete index. Search, filters, non-default sorting, grouped releases and existing editor pickers that need every row load the index on demand. Only a verified complete index is published in the cross-tab index cache. Catalog rendering can use the saved poster preference after the SDK restores the matching viewer. The live profile updates the account header, and confirmed editor access updates the mounted card actions. The same-tab path revalidates the saved window by revision and reloads the visible range after a change.
 
 The personal data layer reads ratings and watchlist rows in ID batches for the current catalog page. Confirmed rows and confirmed absences are reusable during navigation in the same tab. Watched filters require the complete rating collection, and watchlist filters need both full collections since a rated film is excluded from the visible watchlist. Filter counts and pagination wait for the required reads. Session snapshots retain the collection completeness flags for same-viewer restoration. Background revalidation refreshes the applicable scope.
 
@@ -360,9 +360,8 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Load ordinary catalog pages in 40-row windows with an exact total. Request the complete index when required by search, filters or sorting.
-2. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
-3. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
+1. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
+2. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
 
 Completed performance priorities:
 
@@ -376,6 +375,7 @@ Completed performance priorities:
 8. Completed. Fall straight back to the first 40 movies when the combined RPC times out on a cold open.
 9. Completed. Load the follow list once on `/following` and one relationship on another viewer's profile.
 10. Completed. Use the same viewer's saved poster preference during catalog startup and reconcile it after the profile loads.
+11. Completed. Load ordinary catalog pages in 40-row windows with an exact total and read the complete index on demand.
 
 Earlier optimization work:
 

@@ -545,6 +545,9 @@ let isSecondaryPageWarmStartHydrationActive = false;
 let secondaryPageWarmStartScrollIntentBaseline = 0;
 let allMovies = [];
 let catalogMovieIndexRevision = null;
+let catalogMovieWindow = null;
+let catalogWindowRequest = null;
+let catalogFullIndexRequest = null;
 let catalogRatingSummaryRevision = null;
 let catalogReviewSummaryRevision = null;
 let catalogLinksDeferredDuringRestore = false;
@@ -699,7 +702,6 @@ let catalogProfileActivityError = null;
 let catalogDataVersion = 0;
 let catalogDerivedStateCache = null;
 let lastCatalogDomRenderSignature = '';
-let initialCatalogCards = null;
 let catalogStartupPosterPreference = null;
 let catalogDomSnapshotRenderState = null;
 let localDataDependencyStamps = null;
@@ -3670,8 +3672,8 @@ async function fetchManualSimilarMovieIdsForMovie(movieId, limit = 4) {
 async function ensureManualSimilarDataLoaded({ ensureMovies = false } = {}) {
   const loadingTasks = [];
 
-  if (ensureMovies && (!Array.isArray(allMovies) || allMovies.length === 0)) {
-    loadingTasks.push(fetchMovies({ preserveExistingCatalogOnError: true }));
+  if (ensureMovies && (catalogMovieWindow || !allMovies.length)) {
+    loadingTasks.push(catalogMovieWindow ? ensureCatalogFullMovieIndex() : fetchMovies({ preserveExistingCatalogOnError: true }));
   }
 
   if (!manualSimilarRowsLoaded && manualSimilarTableAvailable) {
@@ -4811,6 +4813,8 @@ function createCatalogSessionSnapshotPayload() {
   if (hasPendingInitialCatalogSnapshotData() || !moviesLoadedSuccessfully || !Array.isArray(allMovies) || allMovies.length === 0) {
     return null;
   }
+  if (catalogMovieWindow && (isCatalogProfileActivityActive() ||
+      getUnfilteredCatalogPage(getCurrentCatalogStateForPersistence()) !== catalogMovieWindow.page)) return null;
 
   return {
     version: CATALOG_SESSION_SNAPSHOT_VERSION,
@@ -4821,6 +4825,7 @@ function createCatalogSessionSnapshotPayload() {
     preferRussianPosters: shouldPreferRussianPosters(),
     movies: allMovies,
     movieIndexRevision: catalogMovieIndexRevision,
+    movieWindow: catalogMovieWindow,
     movieLinks: Array.from(catalogMovieLinksById.values()).flatMap(({ row }) => row ? [row] : []),
     ratingSummaryRevision: catalogRatingSummaryRevision,
     reviewSummaryRevision: catalogReviewSummaryRevision,
@@ -5776,6 +5781,7 @@ function hydrateCatalogFromSessionSnapshot(snapshot = readCatalogSessionSnapshot
 
   allMovies = snapshot.movies || [];
   catalogMovieIndexRevision = snapshot.movieIndexRevision || null;
+  catalogMovieWindow = snapshot.movieWindow ?? null;
   catalogMovieLinksById = new Map((snapshot.movieLinks || []).map(row => [String(row.id), { row }]));
   catalogRatingSummaryRevision = snapshot.ratingSummaryRevision || null;
   catalogReviewSummaryRevision = snapshot.reviewSummaryRevision || null;
@@ -6235,6 +6241,15 @@ function getDefaultCatalogState() {
     profileHandle: '',
     profileActivity: ''
   };
+}
+
+function getUnfilteredCatalogPage(state) {
+  if (state && Object.entries(getDefaultCatalogState()).some(([key, value]) => key !== 'page' && (state[key] ?? value) !== value)) return null;
+  return normalizeCatalogPageNumber(state?.page);
+}
+
+function normalizeCatalogPageNumber(value) {
+  return Math.min(2147483647, Math.max(1, Math.trunc(Number(value) || 1)));
 }
 
 function getCatalogProfileActivityLabel(activityKey = catalogProfileActivityKey) {
@@ -6881,7 +6896,7 @@ function applyCatalogStateToControls(catalogState) {
 
   setSelectValue(viewMode, nextCatalogState.viewMode || 'list');
   setSelectValue(sortMode, nextCatalogState.sortMode || 'default');
-  currentCatalogPage = Math.max(1, Number(nextCatalogState.page) || 1);
+  currentCatalogPage = normalizeCatalogPageNumber(nextCatalogState.page);
   setCatalogProfileActivitySelection(nextCatalogState.profileHandle, nextCatalogState.profileActivity);
 }
 
@@ -10098,11 +10113,20 @@ function closeMovieModal() {
   syncBodyScrollLock();
 }
 
-function openFiltersModal() {
+async function openFiltersModal() {
   if (!filtersModal) {
     return;
   }
 
+  if (catalogMovieWindow) {
+    openFiltersButton?.setAttribute('aria-busy', 'true');
+    const loaded = await ensureCatalogFullMovieIndex();
+    openFiltersButton?.removeAttribute('aria-busy');
+    if (!loaded) {
+      showCatalogReadFailure();
+      return;
+    }
+  }
   refreshDynamicFilterOptions();
   filtersModal.classList.add('is-open');
   syncBodyScrollLock();
@@ -10672,7 +10696,8 @@ async function runMovieSelectWithOptionalColumns(createQuery, selectQuery) {
 
   return {
     data: result.data || null,
-    error: null
+    error: null,
+    ...(Number.isInteger(result.count) ? { count: result.count } : {})
   };
 }
 
@@ -10693,33 +10718,17 @@ function hasMovieEditorPayload(movie) {
   );
 }
 
-async function fetchCatalogIndexWithFirstPage(createQuery, indexRevision, onFirstPage, firstPageResult) {
-  const first = firstPageResult ?? await createQuery().range(0, CATALOG_PAGE_SIZE - 1);
-  if (first.error) return first;
-
-  onFirstPage(first.data);
-  if (first.data.length < CATALOG_PAGE_SIZE) return first;
-  if (!indexRevision) return { data: null, error: null };
-
-  const remaining = await fetchAllSupabaseRowsResult(createQuery, undefined, CATALOG_PAGE_SIZE);
-  if (remaining.error) return remaining;
-
-  // An edit between the range reads can move a film across the page boundary.
-  const revisions = await readCatalogRevisions();
-  const data = revisions?.movie_index === indexRevision ? first.data.concat(remaining.data) : null;
-  return { data, error: null };
-}
-
-function applyCatalogMovieIndex(movies, revision) {
+function applyCatalogMovieIndex(movies, revision, movieWindow = null) {
   allMovies = movies;
   catalogMovieIndexRevision = revision;
+  catalogMovieWindow = movieWindow;
   rebuildCatalogMovieMeta();
   moviesLoadedSuccessfully = true;
   markCatalogDataChanged();
 }
 
 function createMovieListQuery(client, selectQuery, newestFirst = false) {
-  let query = client.from('movies').select(selectQuery);
+  let query = client.from('movies').select(selectQuery, newestFirst ? { count: 'exact' } : undefined);
   if (newestFirst) {
     const order = { ascending: false, nullsFirst: false };
     query = query.order('release_year', order).order('release_month', order).order('sort_order', order);
@@ -10730,19 +10739,12 @@ function createMovieListQuery(client, selectQuery, newestFirst = false) {
     .order('id', { ascending: true }));
 }
 
-async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = 'catalog', indexRevision = null, onFirstPage = null, firstPageResult = null } = {}) {
+async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = 'catalog', indexRevision = null } = {}) {
   const select = getMovieSelectByPurpose(purpose);
-  const splitResult = onFirstPage && await runMovieSelectWithOptionalColumns(
-    selectQuery => fetchCatalogIndexWithFirstPage(
-      () => createMovieListQuery(supabaseClient, selectQuery, true), indexRevision, onFirstPage, firstPageResult
-    ),
-    select
-  );
-  const { data, error } = splitResult?.data ? splitResult : await runMovieSelectWithOptionalColumns(
+  const { data, error } = await runMovieSelectWithOptionalColumns(
     selectQuery => fetchAllSupabaseRowsResult(() => createMovieListQuery(supabaseClient, selectQuery)), select
   );
 
-  catalogMovieLinksById = new Map();
   if (error) {
     if (!preserveExistingCatalogOnError) {
       moviesLoadedSuccessfully = false;
@@ -10760,34 +10762,71 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
   }
 
   const movies = data || [];
+  if (!indexRevision || indexRevision !== catalogMovieIndexRevision) catalogMovieLinksById = new Map();
   applyCatalogMovieIndex(movies, indexRevision);
   if (indexRevision && purpose === 'catalog' && catalogReturnCacheTools) {
-    if (splitResult?.data && (firstPageResult || splitResult.data.length >= CATALOG_PAGE_SIZE)) {
-      await catalogReturnCacheTools.writeSharedCatalogIndex(indexRevision, movies);
-    } else {
-      // Only publish full reads whose version remained stable across the query.
-      void readCatalogRevisions().then(revisions => {
-        if (revisions?.movie_index === indexRevision) {
-          return catalogReturnCacheTools.writeSharedCatalogIndex(indexRevision, movies);
-        }
-      });
-    }
+    // Only publish full reads whose version remained stable across the query.
+    void readCatalogRevisions().then(revisions => {
+      if (revisions?.movie_index === indexRevision) return catalogReturnCacheTools.writeSharedCatalogIndex(indexRevision, movies);
+    });
   }
   return true;
 }
 
-async function readCatalogFirstPage() {
+async function readCatalogPageRpc(page) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2400);
   try {
-    const { data, error } = await getPublicCatalogClient().rpc('get_catalog_first_page', {}, { get: true })
+    const { data, error } = await getPublicCatalogClient().rpc('get_catalog_page', { p_page: page }, { get: true })
       .retry(false).abortSignal(controller.signal);
-    return !controller.signal.aborted && !error && data?.movie_index && Array.isArray(data.movies) ? data : null;
+    return !controller.signal.aborted && !error && data?.movie_index && Array.isArray(data.movies) &&
+      Number.isInteger(data.total) && Number.isInteger(data.page) ? data : null;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function readCatalogPage(page) {
+  const snapshot = await readCatalogPageRpc(page);
+  if (snapshot) return snapshot;
+
+  const readRange = page => {
+    const start = (page - 1) * CATALOG_PAGE_SIZE;
+    return runMovieSelectWithOptionalColumns(
+      select => createMovieListQuery(getPublicCatalogClient(), select, true).range(start, start + CATALOG_PAGE_SIZE - 1),
+      MOVIE_CATALOG_LIST_SELECT
+    );
+  };
+  try {
+    let result = await readRange(page);
+    if (page > 1 && (result.error?.code === 'PGRST103' || (!result.error && !result.data?.length))) {
+      result = await readRange(1);
+      if (result.error || !Number.isInteger(result.count)) return null;
+      page = Math.max(1, Math.min(page, Math.ceil(result.count / CATALOG_PAGE_SIZE)));
+      if (page !== 1) result = await readRange(page);
+    }
+    return !result.error && Number.isInteger(result.count) && Array.isArray(result.data)
+      ? { page, total: result.count, movies: result.data } : null;
+  } catch (error) {
+    console.warn('Ошибка загрузки страницы каталога:', error);
+    return null;
+  }
+}
+
+function applyCatalogMovieWindow(snapshot, sharedLinks) {
+  const revision = snapshot.movie_index || null;
+  if (!revision || revision !== catalogMovieIndexRevision) {
+    catalogMovieLinksById = new Map();
+    moviePosterImagesByMovieId.clear();
+    moviePosterImagesLoadedByMovieId.clear();
+    moviePosterImagesLoadPromisesByMovieId.clear();
+  }
+  if (revision && sharedLinks?.revision === revision) {
+    for (const row of sharedLinks.rows) catalogMovieLinksById.set(row.id, { row });
+  }
+  applyCatalogMovieIndex(snapshot.movies, revision, { page: snapshot.page, total: snapshot.total });
 }
 
 async function readCatalogRevisions(previousMovieIndex = null) {
@@ -10819,13 +10858,13 @@ async function readCatalogRevisions(previousMovieIndex = null) {
   return revisions;
 }
 
-async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, onFirstPage, firstPageResult, refreshSharedIndex = false }) {
+async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, preserveExistingCatalogOnError, refreshSharedIndex = false }) {
   const indexRevision = revisions?.movie_index;
   const previousRevision = catalogMovieIndexRevision;
-  if (allowRevisionReuse && indexRevision && indexRevision === previousRevision) return null;
+  if (!catalogMovieWindow && allowRevisionReuse && indexRevision && indexRevision === previousRevision) return null;
 
   const changedMovieIds = revisions?.movie_ids;
-  if (allowRevisionReuse && indexRevision && previousRevision && previousRevision === revisions.previousMovieIndex &&
+  if (!catalogMovieWindow && allowRevisionReuse && indexRevision && previousRevision && previousRevision === revisions.previousMovieIndex &&
       changedMovieIds?.length && changedMovieIds.every(id => getCatalogMovieById(id))) {
     const client = refreshSharedIndex ? getPublicCatalogClient() : supabaseClient;
     const { data, error } = await runMovieSelectWithOptionalColumns(
@@ -10857,7 +10896,7 @@ async function revalidateCatalogMovieIndex(revisions, { allowRevisionReuse, pres
     }
   }
 
-  await fetchMovies({ indexRevision, preserveExistingCatalogOnError, onFirstPage, firstPageResult });
+  await fetchMovies({ indexRevision, preserveExistingCatalogOnError });
   return null;
 }
 
@@ -11484,7 +11523,11 @@ async function refreshCatalogMovieAfterUpdate(movieId, {
   }
 
   await ensurePreferredPosterImagesForMovies([updatedMovie]);
-  replaceLoadedCatalogMovie(updatedMovie);
+  if (isCatalogPage() && catalogMovieWindow) {
+    await reloadCatalogData({ deferRatingStats: true, deferReviewSummary: true });
+  } else {
+    replaceLoadedCatalogMovie(updatedMovie);
+  }
   syncCatalogSessionSnapshotMovieState(movieKey, { syncMovie: updatedMovie });
 
   if (isCatalogPage()) {
@@ -11508,7 +11551,6 @@ async function refreshCatalogMovieAfterUpdate(movieId, {
 async function readCatalogLoadData({
   catalogRevisionsRequest = null,
   useSharedCatalogData = false,
-  useFirstPage = false,
   previousRevision = null
 }) {
   // Check revisions after reading shared entries. Matching the pre-read revision
@@ -11526,28 +11568,30 @@ async function readCatalogLoadData({
     sharedRevisions.previousMovieIndex === sharedIndex.revision && sharedRevisions.movie_ids?.length);
   const canReuseSharedIndex = Boolean(sharedIndex &&
     (sharedRevisions?.movie_index === sharedIndex.revision || canAdvanceSharedIndex));
-  const firstPageSnapshot = useFirstPage && !canReuseSharedIndex ? await readCatalogFirstPage() : null;
-  const isColdFirstPage = useFirstPage && !sharedIndex && !catalogRevisionsRequest;
-  let firstPageResult = firstPageSnapshot ? { data: firstPageSnapshot.movies, error: null } : null;
-  // Keep the bounded fallback on the public data path, independent of session restoration.
-  if (!firstPageResult && isColdFirstPage) {
-    firstPageResult = await runMovieSelectWithOptionalColumns(
-      select => createMovieListQuery(getPublicCatalogClient(), select, true).range(0, CATALOG_PAGE_SIZE - 1),
-      MOVIE_CATALOG_LIST_SELECT
-    );
-  }
-  const revisions = firstPageSnapshot ?? (isColdFirstPage
-    ? null
-    : await (catalogRevisionsRequest ?? readCatalogRevisions(previousRevision)));
+  const revisions = await (catalogRevisionsRequest ?? readCatalogRevisions(previousRevision));
   return {
     sharedIndex: canReuseSharedIndex ? sharedIndex : null,
     sharedLinkRows: sharedLinksMatchIndex ? sharedLinks.rows : [],
     sharedRatings,
     sharedReviews,
     canAdvanceSharedIndex,
-    firstPageResult,
     revisions
   };
+}
+
+async function readCatalogWindowData(page, { catalogRevisionsRequest = null, useSharedCatalogData = false } = {}) {
+  const sharedData = useSharedCatalogData ? Promise.all([
+    catalogReturnCacheTools.readSharedCatalogLinks(),
+    catalogReturnCacheTools.readSharedCatalogSummary('ratings'),
+    catalogReturnCacheTools.readSharedCatalogSummary('reviews')
+  ]) : [];
+  const savedRevision = catalogMovieIndexRevision;
+  const revisions = await catalogRevisionsRequest;
+  const reuseWindow = catalogRevisionsRequest && savedRevision && catalogMovieWindow?.page === page &&
+    (!revisions || revisions.movie_index === savedRevision);
+  const windowSnapshot = reuseWindow ? null : await readCatalogPage(page);
+  const [sharedLinks, sharedRatings, sharedReviews] = await sharedData;
+  return { windowSnapshot, sharedLinks, sharedRatings, sharedReviews, revisions: windowSnapshot?.movie_index ? windowSnapshot : revisions };
 }
 
 async function reloadCatalogData({
@@ -11559,8 +11603,9 @@ async function reloadCatalogData({
   catalogLoadDataRequest = null,
   deferRatingStats = false,
   deferReviewSummary = false,
-  onFirstPage = null
+  windowPage = catalogMovieWindow?.page ?? null
 } = {}) {
+  const previousWindow = catalogMovieWindow;
   const shouldShowCatalogSkeleton = showSkeleton && Boolean(container);
   const shouldPreserveExistingCatalogOnMovieLoadError = (
     !shouldShowCatalogSkeleton &&
@@ -11572,13 +11617,24 @@ async function reloadCatalogData({
     renderMoviesSkeleton(getCatalogSkeletonCardsCount());
   }
 
-  const { sharedIndex, sharedLinkRows, sharedRatings, sharedReviews, canAdvanceSharedIndex, firstPageResult, revisions } =
-    (await catalogLoadDataRequest) ?? await readCatalogLoadData({
+  if (windowPage && allowRevisionReuse && catalogMovieIndexRevision) {
+    catalogRevisionsRequest ??= readCatalogRevisions(catalogMovieIndexRevision);
+  }
+  const { windowSnapshot, sharedLinks, sharedIndex, sharedLinkRows, sharedRatings, sharedReviews, canAdvanceSharedIndex, revisions } =
+    (await catalogLoadDataRequest) ?? (windowPage ? await readCatalogWindowData(windowPage, {
+      catalogRevisionsRequest, useSharedCatalogData
+    }) : await readCatalogLoadData({
       catalogRevisionsRequest,
       useSharedCatalogData,
-      useFirstPage: Boolean(onFirstPage),
       previousRevision: allowRevisionReuse ? catalogMovieIndexRevision : null
-    });
+    }));
+  if (windowSnapshot && previousWindow === catalogMovieWindow &&
+      (!previousWindow || (currentCatalogPage === previousWindow.page && !catalogWindowRequest && !catalogFullIndexRequest))) {
+    applyCatalogMovieWindow(windowSnapshot, sharedLinks);
+  } else if (windowPage && !moviesLoadedSuccessfully && !shouldPreserveExistingCatalogOnMovieLoadError) {
+    setCatalogBusyState(false);
+    container.innerHTML = 'Не удалось загрузить каталог. Обнови страницу.';
+  }
   if (sharedIndex) {
     catalogMovieLinksById = new Map(sharedLinkRows.map(row => [row.id, { row }]));
     applyCatalogMovieIndex(sharedIndex.movies, sharedIndex.revision);
@@ -11587,10 +11643,8 @@ async function reloadCatalogData({
   const reuseRatings = canReuse(revisions?.ratings, catalogRatingSummaryRevision);
   const reuseReviews = canReuse(revisions?.reviews, catalogReviewSummaryRevision);
   const [updatedMovieIds] = await Promise.all([
-    revalidateCatalogMovieIndex(revisions, {
+    windowPage ? null : revalidateCatalogMovieIndex(revisions, {
       allowRevisionReuse: allowRevisionReuse || Boolean(sharedIndex),
-      onFirstPage,
-      firstPageResult,
       refreshSharedIndex: canAdvanceSharedIndex,
       preserveExistingCatalogOnError: shouldPreserveExistingCatalogOnMovieLoadError
     }),
@@ -11611,6 +11665,22 @@ async function reloadCatalogData({
     sharedRatings,
     sharedReviews
   };
+}
+
+function ensureCatalogFullMovieIndex() {
+  if (!catalogMovieWindow) return Promise.resolve(moviesLoadedSuccessfully);
+  catalogFullIndexRequest ??= reloadCatalogData({
+    windowPage: null, useSharedCatalogData: true, deferRatingStats: true, deferReviewSummary: true
+  }).then(() => !catalogMovieWindow).catch(error => {
+    console.warn('Ошибка загрузки полного каталога:', error);
+    return false;
+  }).finally(() => { catalogFullIndexRequest = null; });
+  return catalogFullIndexRequest;
+}
+
+function showCatalogReadFailure() {
+  setCatalogBusyState(false);
+  showAppMessage('Не удалось загрузить каталог. Попробуй ещё раз.', 'error', true);
 }
 
 function preserveWindowScrollPosition(callback) {
@@ -13548,8 +13618,8 @@ function focusCurrentCatalogPaginationButton() {
   currentPageButton?.focus({ preventScroll: true });
 }
 
-function goToCatalogPage(nextPage) {
-  const normalizedPage = Math.max(1, Number(nextPage) || 1);
+async function goToCatalogPage(nextPage) {
+  const normalizedPage = normalizeCatalogPageNumber(nextPage);
 
   if (normalizedPage === currentCatalogPage) {
     return;
@@ -13557,9 +13627,10 @@ function goToCatalogPage(nextPage) {
 
   currentCatalogPage = normalizedPage;
   saveCatalogState();
-  renderMovies();
+  await renderMovies();
 
   requestAnimationFrame(() => {
+    if (normalizedPage !== currentCatalogPage) return;
     scrollCatalogToPageStart();
     focusCurrentCatalogPaginationButton();
   });
@@ -13574,7 +13645,7 @@ function syncCatalogPaginationSlotCount() {
 
   currentCatalogPaginationSlots = nextSlots;
 
-  if (!isCatalogPage() || !moviesLoadedSuccessfully || isCatalogFilterDataPending()) {
+  if (!isCatalogPage() || !moviesLoadedSuccessfully || catalogWindowRequest || isCatalogFilterDataPending()) {
     return;
   }
 
@@ -13735,10 +13806,8 @@ function getCatalogSkeletonMovies(cardsCount) {
   }
 
   const { filteredMovies, paginationState } = getCatalogDerivedState();
-  const skeletonMovies = filteredMovies.slice(
-    paginationState.startIndex,
-    paginationState.startIndex + cardsCount
-  );
+  const start = catalogMovieWindow ? 0 : paginationState.startIndex;
+  const skeletonMovies = filteredMovies.slice(start, start + cardsCount);
 
   return Array.from({ length: cardsCount }, (_, index) => skeletonMovies[index] || null);
 }
@@ -14948,12 +15017,13 @@ function getCatalogDerivedState() {
     return catalogDerivedStateCache.state;
   }
 
-  const filteredMovies = filterCatalogMovies(filterState, selectedSortMode);
-  const paginationState = getCatalogPaginationState(filteredMovies.length);
-  const pageMovies = filteredMovies.slice(paginationState.startIndex, paginationState.endIndex);
+  const filteredMovies = catalogMovieWindow ? allMovies : filterCatalogMovies(filterState, selectedSortMode);
+  const filteredTotal = catalogMovieWindow?.total ?? filteredMovies.length;
+  const paginationState = getCatalogPaginationState(filteredTotal);
+  const pageMovies = catalogMovieWindow ? filteredMovies : filteredMovies.slice(paginationState.startIndex, paginationState.endIndex);
   const state = {
     filteredMovies,
-    filteredTotal: filteredMovies.length,
+    filteredTotal,
     pageMovies,
     paginationState,
     filterState,
@@ -15020,7 +15090,7 @@ function getDynamicFilterOptionCounts() {
 }
 
 function refreshDynamicFilterOptions() {
-  if (isCatalogFilterDataPending() || (!catalogRatingStatsAvailable && isCatalogRatingRangeActive())) {
+  if (catalogMovieWindow || isCatalogFilterDataPending() || (!catalogRatingStatsAvailable && isCatalogRatingRangeActive())) {
     return;
   }
   const filterOptionCounts = getDynamicFilterOptionCounts();
@@ -15201,32 +15271,28 @@ function syncCatalogCardAdminActions() {
   }
 }
 
-function getInitialCatalogCardsSignature(pageMovies, searchQuery) {
-  const statsPending = areInitialCatalogRatingStatsPending();
-  return JSON.stringify([
-    viewMode.value, sortMode.value, searchQuery, currentUser?.id,
-    shouldUseAuthenticatedUi(), shouldPreferRussianPosters(), statsPending, catalogRatingStatsAvailable,
-    pageMovies.map(movie => {
-      const id = String(movie.id);
-      return [movie, getCurrentUserRating(id), getCurrentUserMovieState(id).isInWatchlist,
-        ratingRequestInFlight.has(id), watchlistRequestInFlight.has(id),
-        statsPending ? null : movieRatingStatsByMovieId.get(id)];
-    })
-  ]);
-}
-
-function renderInitialCatalogPage(pageMovies) {
-  if (!pageMovies.length) return;
-
-  catalogMoviesById = new Map(pageMovies.map(movie => [String(movie.id), movie]));
-  renderCatalogMovieCards(pageMovies, createMovieCardRenderContext(''), { loadPageDetails: true });
-  initialCatalogCards = {
-    signature: getInitialCatalogCardsSignature(pageMovies, ''),
-    nodes: [...container.children]
-  };
-  shouldFadeCatalogAfterSkeleton = false;
-  setCatalogBusyState(false);
-  void loadCatalogPagePosters(pageMovies);
+function loadAndRenderCatalogWindow(page) {
+  if (catalogWindowRequest?.page === page) return catalogWindowRequest.promise;
+  setCatalogBusyState(true);
+  const request = { page };
+  catalogWindowRequest = request;
+  request.promise = readCatalogPage(page).then(snapshot => {
+    if (catalogWindowRequest !== request) return;
+    catalogWindowRequest = null;
+    if (!catalogMovieWindow || catalogFullIndexRequest || isCatalogProfileActivityActive() ||
+        getUnfilteredCatalogPage(getCurrentCatalogStateForPersistence()) !== page) return;
+    if (!snapshot) {
+      currentCatalogPage = catalogMovieWindow.page;
+      saveCatalogState({ urlMode: 'replace' });
+      renderMovies();
+      showCatalogReadFailure();
+      return;
+    }
+    applyCatalogMovieWindow(snapshot);
+    renderMovies();
+    persistCatalogSessionSnapshot();
+  });
+  return request.promise;
 }
 
 function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
@@ -15234,8 +15300,21 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
     return;
   }
 
-  const firstPageCards = initialCatalogCards;
-  initialCatalogCards = null;
+  if (catalogMovieWindow) {
+    const page = isCatalogProfileActivityActive() ? null : getUnfilteredCatalogPage(getCurrentCatalogStateForPersistence());
+    if (!page) {
+      catalogWindowRequest = null;
+      setCatalogBusyState(true);
+      return ensureCatalogFullMovieIndex().then(loaded => {
+        if (loaded) renderMovies({ loadPageDetails });
+        else showCatalogReadFailure();
+      });
+    }
+    if (Math.min(page, Math.max(1, Math.ceil(catalogMovieWindow.total / CATALOG_PAGE_SIZE))) !== catalogMovieWindow.page) {
+      return loadAndRenderCatalogWindow(page);
+    }
+    catalogWindowRequest = null;
+  }
   currentCatalogPaginationSlots = getCatalogPaginationSlots();
 
   renderActiveFilterChips();
@@ -15307,12 +15386,7 @@ function renderMovies({ loadPageDetails = true, updatedMovieIds = null } = {}) {
     container.children.length > 0 &&
     !container.querySelector('.movie-card-skeleton')
   );
-  const canKeepFirstPage = firstPageCards && !filterState.hasProfileActivityFilter &&
-    firstPageCards.nodes.length === container.children.length &&
-    firstPageCards.nodes.every((card, index) => card === container.children[index]) &&
-    firstPageCards.signature === getInitialCatalogCardsSignature(pageMovies, searchInput.value);
-
-  if (!alreadyRendered && !canKeepFirstPage) {
+  if (!alreadyRendered) {
     renderCatalogMovieCards(pageMovies, createMovieCardRenderContext(searchInput.value), { loadPageDetails, updatedMovieIds });
   }
   lastCatalogDomRenderSignature = domRenderSignature;
@@ -15600,7 +15674,7 @@ function bindCatalogPageEvents() {
         return;
       }
 
-      goToCatalogPage(pageButton.dataset.catalogPage);
+      void goToCatalogPage(pageButton.dataset.catalogPage);
     });
   });
 
@@ -15819,12 +15893,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   const catalogUrlStateToolsReady = loadCatalogUrlStateTools();
   const catalogPresetToolsReady = loadCatalogPresetTools();
   const catalogReturnCacheToolsReady = loadCatalogReturnCacheTools();
-  let catalogRevisionsRequest = null;
-  const catalogSessionSnapshotReady = catalogReturnCacheToolsReady.then(() => {
-    const snapshot = readCatalogSessionSnapshot();
-    if (snapshot) catalogRevisionsRequest = readCatalogRevisions(snapshot.movieIndexRevision);
-    return snapshot;
-  });
+  const catalogSessionSnapshotReady = catalogReturnCacheToolsReady.then(() => readCatalogSessionSnapshot());
   await Promise.all([
     catalogCardControllerReady,
     catalogRenderControllerReady,
@@ -15854,7 +15923,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     initialCatalogUrlState?.profileHandle &&
     initialCatalogUrlState?.profileActivity
   );
-  const hydratedSnapshot = shouldSkipSnapshotForProfileActivity ? null : await catalogSessionSnapshotReady;
+  let hydratedSnapshot = shouldSkipSnapshotForProfileActivity ? null : await catalogSessionSnapshotReady;
   let initialCatalogState = initialCatalogUrlState;
   if (!initialCatalogState) {
     try {
@@ -15864,15 +15933,14 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     }
   }
   const earlyDom = window.__HORROREIRO_CATALOG_WARM_START__ && readCatalogDomSnapshot();
-  const isDefaultCatalogView = !routePresetKey &&
-    Object.entries(getDefaultCatalogState()).every(([key, value]) => !initialCatalogState || initialCatalogState[key] === value);
+  const windowPage = routePresetKey ? null : getUnfilteredCatalogPage(initialCatalogState);
+  if (hydratedSnapshot?.movieWindow && hydratedSnapshot.movieWindow.page !== windowPage) hydratedSnapshot = null;
+  const catalogRevisionsRequest = hydratedSnapshot?.movieIndexRevision ? readCatalogRevisions(hydratedSnapshot.movieIndexRevision) : null;
   const allowSharedCatalogCache = performance.getEntriesByType('navigation')[0]?.type !== 'reload';
   // Read only public data until the viewer and poster preference are known.
-  const catalogLoadDataRequest = !hydratedSnapshot && !earlyDom ? readCatalogLoadData({
-    catalogRevisionsRequest,
-    useSharedCatalogData: allowSharedCatalogCache,
-    useFirstPage: isDefaultCatalogView
-  }).catch(error => {
+  const catalogLoadDataRequest = !hydratedSnapshot && !earlyDom ? (windowPage
+    ? readCatalogWindowData(windowPage, { useSharedCatalogData: allowSharedCatalogCache })
+    : readCatalogLoadData({ useSharedCatalogData: allowSharedCatalogCache })).catch(error => {
     console.warn('Ошибка предварительной загрузки каталога:', error);
     return null;
   }) : null;
@@ -16077,7 +16145,6 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   );
   if (canKeepEarlyDom) bindRestoredCatalogDomState();
 
-  const canShowFirstPage = !hydratedSnapshot && !canKeepEarlyDom && isDefaultCatalogView;
   const catalogLoadState = await reloadCatalogData({
     showSkeleton: !(hydrationState.didHydrateCatalogFromSnapshot || canKeepEarlyDom),
     refreshFilters: false,
@@ -16086,7 +16153,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     useSharedCatalogData: !hydrationState.didHydrateCatalogFromSnapshot && !canKeepEarlyDom && allowSharedCatalogCache,
     deferRatingStats,
     deferReviewSummary,
-    onFirstPage: canShowFirstPage ? renderInitialCatalogPage : null
+    windowPage
   });
 
   applySavedCatalogState();
