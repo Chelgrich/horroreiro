@@ -84,8 +84,17 @@ assert(startupScripts.length === 2 && startupScripts[0] === `/${supabaseBrowserS
     startupScripts[1] === '/app-assets/portable-smoke?file=app.js',
   'Hosted HTML must emit both preloads with the current app build');
 assert(startupScripts.every(path => catalogHtml.indexOf(path) < catalogHtml.indexOf('/boot-loader.js')), 'Preloads must precede boot');
+const notificationsPreload = '<link rel="modulepreload" href="/app-assets/portable-smoke?file=notifications-page.js">';
+for (const path of ['/notifications', '/notifications.html']) {
+  const html = await (await fetchPortable(path)).text();
+  const position = html.indexOf(notificationsPreload);
+  assert(position !== -1 && position < html.indexOf('/boot-loader.js'), `${path}: the module preload must precede boot`);
+}
+assert(!catalogHtml.includes(notificationsPreload), 'The notifications module must stay page-specific');
 const localCatalog = await runtime.handleRequest(new Request('http://localhost/'));
 assert(scriptPreloads(await localCatalog.text()).length === 0, 'Local shell must use the loader’s local asset URLs');
+const localNotifications = await runtime.handleRequest(new Request('http://localhost/notifications'));
+assert(!(await localNotifications.text()).includes(notificationsPreload), 'Local notifications keep the local module URL');
 
 const envResponse = await fetchPortable('/env');
 const envText = await envResponse.text();

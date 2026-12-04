@@ -11,14 +11,17 @@ export function cloneNoStoreResponse(response) {
   });
 }
 
-export function addAppBuildHint(html, env, requestUrl) {
+export function addAppBuildHint(html, env, requestUrl, assetPath) {
   const build = env.CF_PAGES_COMMIT_SHA || env.APP_BUILD_VERSION || '';
   if (!/^[a-zA-Z0-9._-]+$/.test(build)) return html;
   const { hostname } = new URL(requestUrl);
   const localDev = hostname === 'localhost' || hostname === '127.0.0.1';
+  const notificationsPreload = assetPath === '/notifications.html'
+    ? `\n  <link rel="modulepreload" href="/app-assets/${build}?file=notifications-page.js">`
+    : '';
   const preloads = localDev ? '' : `
   <link rel="preload" as="script" href="/${supabaseBrowserSdk}">
-  <link rel="preload" as="script" href="/app-assets/${build}?file=app.js">`;
+  <link rel="preload" as="script" href="/app-assets/${build}?file=app.js">${notificationsPreload}`;
   return html.replace('<head>', `<head>\n  <meta name="app-build-version" content="${build}">${preloads}`);
 }
 
@@ -30,7 +33,7 @@ export async function fetchNoStoreAsset(env, request, pathname) {
     headers.delete('Content-Length');
     headers.delete('Content-Encoding');
     headers.delete('ETag');
-    return cloneNoStoreResponse(new Response(addAppBuildHint(await response.text(), env, request.url), {
+    return cloneNoStoreResponse(new Response(addAppBuildHint(await response.text(), env, request.url, pathname), {
       status: response.status,
       headers
     }));

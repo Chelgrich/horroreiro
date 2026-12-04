@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Start downloading the notification module from HTML
+
+- Both hosted notification routes preload the versioned module alongside the Supabase SDK and the main script. The page initializer still imports it at the usual point, and the preload uses the same URL.
+
 ## 2026-12-04 — Share notification preferences across tabs
 
 - Notification tabs for the same viewer reuse recently confirmed preferences. The save response carries the complete settings row and publishes it to other tabs. Each tab keeps its own pending switch values until the save finishes.
