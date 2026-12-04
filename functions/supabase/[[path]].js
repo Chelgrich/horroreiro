@@ -1,10 +1,47 @@
 const MAX_BODY_BYTES = 64 * 1024;
 const REQUEST_HEADERS = ['authorization', 'apikey', 'content-type', 'accept', 'prefer', 'range', 'range-unit', 'accept-profile', 'content-profile', 'x-client-info', 'x-supabase-api-version'];
 const RESPONSE_HEADERS = ['content-type', 'content-range', 'range-unit', 'preference-applied', 'retry-after', 'www-authenticate'];
+const CATALOG_SNAPSHOT_PATH = '/rest/v1/rpc/get_catalog_page_snapshot';
+const publicCatalogPages = new Map();
+const PUBLIC_CATALOG_CACHE_LIMIT = 32;
 const PERF_READ_PATHS = new Set([
   '/rest/v1/movies', '/rest/v1/movie_rating_stats', '/rest/v1/movie_poster_images',
-  '/rest/v1/profiles', '/rest/v1/rpc/get_profile_activity_preview', '/rest/v1/rpc/get_profile_activity_summary'
+  '/rest/v1/profiles', '/rest/v1/rpc/get_profile_activity_preview', '/rest/v1/rpc/get_profile_activity_summary',
+  CATALOG_SNAPSHOT_PATH
 ]);
+
+function getPublicCatalogCacheKey(request, upstream, anonKey) {
+  const page = upstream.searchParams.get('p_page');
+  const auth = request.headers.get('authorization');
+  const profile = request.headers.get('accept-profile');
+  const accept = request.headers.get('accept');
+  if (request.method !== 'GET' || upstream.pathname !== CATALOG_SNAPSHOT_PATH ||
+      upstream.searchParams.size !== 1 || !/^[1-9]\d{0,9}$/.test(page) ||
+      (auth && auth !== `Bearer ${anonKey}`) || (profile && profile !== 'public') ||
+      (accept && accept !== '*/*' && accept !== 'application/json') ||
+      request.headers.has('prefer') || request.headers.has('range')) return null;
+  return JSON.stringify([upstream.origin, anonKey, page]);
+}
+
+async function restorePublicCatalogPage(response, responseHeaders, key, saved, requestedPage) {
+  const data = await response.json();
+  const page = saved && data?.movie_index === saved.movie_index ? {
+    ...saved, ...data
+  } : data;
+  if (!page?.movie_index || !page.ratings || !Array.isArray(page.movies) || !Array.isArray(page.rating_stats) ||
+      !Number.isInteger(page.page) || !Number.isInteger(page.total) ||
+      (saved && !Array.isArray(data.rating_stats) && data.ratings !== saved.ratings)) {
+    return failure(502, 'Catalog response is incomplete');
+  }
+  delete page.unchanged;
+  // An older request may finish after a different request refreshed this page.
+  if (page.page === requestedPage && publicCatalogPages.get(key) === saved) {
+    publicCatalogPages.delete(key);
+    publicCatalogPages.set(key, page);
+    if (publicCatalogPages.size > PUBLIC_CATALOG_CACHE_LIMIT) publicCatalogPages.delete(publicCatalogPages.keys().next().value);
+  }
+  return Response.json(page, { headers: responseHeaders });
+}
 
 function failure(status, message) {
   return new Response(JSON.stringify({ message }), { status, headers: {
@@ -48,6 +85,12 @@ export async function onRequest({ request, env }) {
     if (upstream.protocol !== 'https:') return failure(503, 'Invalid database connection');
     upstream.pathname = path;
     upstream.search = url.search;
+    const cacheKey = getPublicCatalogCacheKey(request, upstream, env.SUPABASE_ANON_KEY);
+    const cachedPage = cacheKey ? publicCatalogPages.get(cacheKey) : undefined;
+    if (cachedPage) {
+      upstream.searchParams.set('p_movie_index', cachedPage.movie_index);
+      upstream.searchParams.set('p_ratings', cachedPage.ratings);
+    }
     const headers = new Headers();
     for (const name of REQUEST_HEADERS) {
       if (request.headers.has(name)) headers.set(name, request.headers.get(name));
@@ -64,6 +107,9 @@ export async function onRequest({ request, env }) {
       if (response.headers.has(name)) responseHeaders.set(name, response.headers.get(name));
     }
     if (measure) responseHeaders.set('Server-Timing', `supabase_headers;dur=${upstreamHeadersMs}`);
+    if (cacheKey && response.status === 200) {
+      return await restorePublicCatalogPage(response, responseHeaders, cacheKey, cachedPage, Number(url.searchParams.get('p_page')));
+    }
     return new Response(response.body, { status: response.status, headers: responseHeaders });
   } catch (error) {
     return error?.status === 413

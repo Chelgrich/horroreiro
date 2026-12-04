@@ -10785,11 +10785,11 @@ async function fetchMovies({ preserveExistingCatalogOnError = false, purpose = '
   return true;
 }
 
-async function readCatalogPageRpc(page) {
+async function readCatalogPageRpc(page, revisions) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2400);
   try {
-    const { data, error } = await getPublicCatalogClient().rpc('get_catalog_page', { p_page: page }, { get: true })
+    const { data, error } = await getPublicCatalogClient().rpc('get_catalog_page_snapshot', { p_page: page, ...revisions }, { get: true })
       .retry(false).abortSignal(controller.signal);
     return !controller.signal.aborted && !error ? data : null;
   } catch {
@@ -10799,10 +10799,15 @@ async function readCatalogPageRpc(page) {
   }
 }
 
-async function readCatalogPage(page, firstPageRequest = null) {
-  const snapshot = await (firstPageRequest ?? readCatalogPageRpc(page));
+async function readCatalogPage(page, firstPageRequest = null, saved = null) {
+  const snapshot = await (firstPageRequest ?? readCatalogPageRpc(page, saved));
   if (snapshot?.movie_index && Array.isArray(snapshot.movies) &&
       Number.isInteger(snapshot.total) && Number.isInteger(snapshot.page)) return snapshot;
+  if (saved?.p_movie_index && snapshot?.movie_index === saved.p_movie_index) {
+    if (snapshot.unchanged && snapshot.ratings === saved.p_ratings) return snapshot;
+    if (snapshot.page === page && Array.isArray(snapshot.rating_stats)) return snapshot;
+  }
+  if (saved) return null;
 
   const readRange = page => {
     const start = (page - 1) * CATALOG_PAGE_SIZE;
@@ -10830,6 +10835,11 @@ async function readCatalogPage(page, firstPageRequest = null) {
 function applyCatalogMovieWindow(snapshot, sharedLinks) {
   catalogRatingRevisionHint = snapshot.ratings ?? catalogRatingRevisionHint;
   catalogReviewRevisionHint = snapshot.reviews ?? catalogReviewRevisionHint;
+  if (Array.isArray(snapshot.rating_stats)) {
+    const movieIds = (snapshot.movies ?? allMovies).map(movie => String(movie.id));
+    applyCatalogPageRatingStats(snapshot.rating_stats, movieIds, snapshot.ratings);
+  }
+  if (!snapshot.movies) return;
   const revision = snapshot.movie_index || null;
   if (!revision || revision !== catalogMovieIndexRevision) {
     catalogMovieLinksById = new Map();
@@ -11185,13 +11195,9 @@ async function fetchMovieRatingStats(summaryRevision = null, sharedSummary = nul
   }
 
   if (movieIds) {
-    if (summaryRevision && catalogRatingSummaryRevision !== summaryRevision) {
-      movieRatingStatsByMovieId.clear();
-      catalogRatingStatsAvailable = false;
-    }
     const ids = new Set(movieIds);
     const rows = (data || []).filter(row => ids.has(String(row.movie_id)));
-    upsertMovieRatingStatsRows(rows, movieIds);
+    applyCatalogPageRatingStats(rows, movieIds, summaryRevision);
     if (!cachedRows && summaryRevision && cachePage) {
       void catalogReturnCacheTools.writeSharedCatalogSummary('ratings', summaryRevision, rows, { page: cachePage, movieIds });
     }
@@ -11201,6 +11207,15 @@ async function fetchMovieRatingStats(summaryRevision = null, sharedSummary = nul
     if (!cachedRows && summaryRevision) void catalogReturnCacheTools?.writeSharedCatalogSummary('ratings', summaryRevision, data || []);
   }
   catalogRatingSummaryRevision = summaryRevision;
+}
+
+function applyCatalogPageRatingStats(rows, movieIds, revision) {
+  if (revision && catalogRatingSummaryRevision !== revision) {
+    movieRatingStatsByMovieId.clear();
+    catalogRatingStatsAvailable = false;
+  }
+  upsertMovieRatingStatsRows(rows, movieIds);
+  catalogRatingSummaryRevision = revision;
 }
 
 async function fetchMovieRatingStatsForMovie(movieId) {
@@ -11670,18 +11685,21 @@ async function readCatalogLoadData({
   };
 }
 
-async function readCatalogWindowData(page, { catalogRevisionsRequest = null, useSharedCatalogData = false, firstPageRequest = null } = {}) {
+async function readCatalogWindowData(page, { allowRevisionReuse = false, useSharedCatalogData = false, firstPageRequest = null } = {}) {
   const sharedData = useSharedCatalogData ? Promise.all([
     catalogReturnCacheTools.readSharedCatalogLinks(),
     catalogReturnCacheTools.readSharedCatalogSummary('ratings')
   ]) : [];
-  const savedRevision = catalogMovieIndexRevision;
-  const revisions = await catalogRevisionsRequest;
-  const reuseWindow = catalogRevisionsRequest && savedRevision && catalogMovieWindow?.page === page &&
-    (!revisions || revisions.movie_index === savedRevision);
-  const windowSnapshot = reuseWindow ? null : await readCatalogPage(page, firstPageRequest);
+  const saved = allowRevisionReuse && catalogMovieWindow?.page === page && catalogMovieIndexRevision ? {} : null;
+  if (saved && allMovies.every(movie => !needsCatalogMovieLinkLookup(movie))) {
+    saved.p_movie_index = catalogMovieIndexRevision;
+    if (catalogRatingSummaryRevision && allMovies.every(movie => hasConfirmedMovieRatingStats(movie.id))) {
+      saved.p_ratings = catalogRatingSummaryRevision;
+    }
+  }
+  const windowSnapshot = await readCatalogPage(page, firstPageRequest, saved);
   const [sharedLinks, sharedRatings] = await sharedData;
-  return { windowSnapshot, sharedLinks, sharedRatings, revisions: windowSnapshot?.movie_index ? windowSnapshot : revisions };
+  return { windowSnapshot, sharedLinks, sharedRatings, revisions: windowSnapshot?.movie_index ? windowSnapshot : null };
 }
 
 async function reloadCatalogData({
@@ -11707,12 +11725,9 @@ async function reloadCatalogData({
     renderMoviesSkeleton(getCatalogSkeletonCardsCount());
   }
 
-  if (windowPage && allowRevisionReuse && catalogMovieIndexRevision) {
-    catalogRevisionsRequest ??= readCatalogRevisions(catalogMovieIndexRevision);
-  }
   const { windowSnapshot, sharedLinks, sharedIndex, sharedLinkRows, sharedRatings, canAdvanceSharedIndex, revisions } =
     (await catalogLoadDataRequest) ?? (windowPage ? await readCatalogWindowData(windowPage, {
-      catalogRevisionsRequest, useSharedCatalogData
+      allowRevisionReuse, useSharedCatalogData
     }) : await readCatalogLoadData({
       catalogRevisionsRequest,
       useSharedCatalogData,
@@ -16020,7 +16035,8 @@ async function prepareCatalogStartup(catalogFirstPageRequest) {
   const earlyDom = window.__HORROREIRO_CATALOG_WARM_START__ && readCatalogDomSnapshot();
   const windowPage = routePresetKey ? null : getUnfilteredCatalogPage(initialCatalogState);
   if (hydratedSnapshot?.movieWindow && hydratedSnapshot.movieWindow.page !== windowPage) hydratedSnapshot = null;
-  const catalogRevisionsRequest = hydratedSnapshot?.movieIndexRevision ? readCatalogRevisions(hydratedSnapshot.movieIndexRevision) : null;
+  const catalogRevisionsRequest = hydratedSnapshot?.movieIndexRevision && !hydratedSnapshot.movieWindow
+    ? readCatalogRevisions(hydratedSnapshot.movieIndexRevision) : null;
   const allowSharedCatalogCache = performance.getEntriesByType('navigation')[0]?.type !== 'reload';
   // Read only public data until the viewer and poster preference are known.
   const catalogLoadDataRequest = !hydratedSnapshot && !earlyDom ? (windowPage

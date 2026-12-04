@@ -136,7 +136,7 @@ const ratingScopeSandbox = vm.createContext({
   catalogReturnCacheTools: { writeSharedCatalogSummary: () => {} },
   markCatalogDataChanged() {}
 });
-for (const name of ['fetchMovieRatingStats', 'applyMovieRatingStatsRows', 'upsertMovieRatingStatsRows', 'applyMovieRatingStatsSnapshotRows', 'hasConfirmedMovieRatingStats']) {
+for (const name of ['fetchMovieRatingStats', 'applyCatalogPageRatingStats', 'applyMovieRatingStatsRows', 'upsertMovieRatingStatsRows', 'applyMovieRatingStatsSnapshotRows', 'hasConfirmedMovieRatingStats']) {
   vm.runInContext(functionSource(name), ratingScopeSandbox);
 }
 await ratingScopeSandbox.fetchMovieRatingStats('new', null, { movieIds: ['rated', 'unrated'], cachePage: 2 });
@@ -172,6 +172,7 @@ let linkReads = 0;
 let revisionTimeout;
 let revisionTimeouts = 0;
 const revisionReads = [];
+const catalogPageArgs = [];
 const revisionEvents = [];
 let revisionResponse = { data: { movie_index: 'first', ratings: 'rating-1', reviews: 'review-1' } };
 let firstPageResponse = null;
@@ -221,9 +222,10 @@ const initialLoadSandbox = vm.createContext({
   },
   getPublicCatalogClient: () => initialLoadSandbox.supabaseClient,
   supabaseClient: { rpc(name, args, options) {
-    if (name === 'get_catalog_page') {
+    if (name === 'get_catalog_page_snapshot') {
       assert.equal(args.p_page, 1);
       assert.equal(options.get, true);
+      catalogPageArgs.push({ ...args });
       firstPageReads += 1;
       return { retry: () => ({ abortSignal: async signal => {
         if (shouldTimeOutFirstPage) {
@@ -270,6 +272,12 @@ const initialLoadSandbox = vm.createContext({
   catalogMovieLinksById: new Map([['edited', 'old'], ['neighbor', 'keep']]),
   moviePosterImagesByMovieId: new Map(), moviePosterImagesLoadedByMovieId: new Set(),
   moviePosterImagesLoadPromisesByMovieId: new Map(), rebuildCatalogMovieMeta() {}, markCatalogDataChanged() {},
+  needsCatalogMovieLinkLookup: () => false,
+  hasConfirmedMovieRatingStats: () => true,
+  applyCatalogPageRatingStats(rows, ids, revision) {
+    assert.equal(String(rows[0].movie_id), ids[0]);
+    initialLoadSandbox.catalogRatingSummaryRevision = revision;
+  },
   fetchMovies: async ({ indexRevision = null }) => {
     movieReads.push(indexRevision);
     initialLoadSandbox.catalogMovieIndexRevision = indexRevision;
@@ -372,7 +380,8 @@ assert.deepEqual(revisionEvents.slice(eventsBeforeDoubleTimeout), [[['no_saved_r
 
 const revisionReadsBeforePage = revisionReads.length;
 const fullReadsBeforePage = movieReads.length;
-firstPageResponse = { movie_index: 'combined', ratings: 'rating-3', reviews: 'review-3', page: 1, total: 686, movies: firstPage };
+firstPageResponse = { movie_index: 'combined', ratings: 'rating-3', reviews: 'review-3', page: 1, total: 686, movies: firstPage,
+  rating_stats: [{ movie_id: firstPage[0].id }] };
 const combinedReadsBeforePrefetch = firstPageReads;
 const catalogLoadDataRequest = initialLoadSandbox.readCatalogWindowData(1);
 assert.equal((await catalogLoadDataRequest).windowSnapshot.movies, firstPage);
@@ -386,12 +395,21 @@ assert.equal(movieReads.length, fullReadsBeforePage, 'An unfiltered page must no
 assert.equal(initialLoadSandbox.allMovies, firstPage);
 assert.equal(initialLoadSandbox.catalogMovieWindow.total, 686);
 assert.equal(combinedLoad.revisions.ratings, 'rating-3');
-await initialLoadSandbox.reloadCatalogData({
-  windowPage: 1, catalogRevisionsRequest: Promise.resolve({ movie_index: 'combined' }), deferRatingStats: true, deferReviewSummary: true
-});
-assert.equal(firstPageReads, combinedReadsBeforePrefetch + 1, 'An unchanged same-tab window should not be read again');
+const warmOptions = { windowPage: 1, allowRevisionReuse: true, deferRatingStats: true, deferReviewSummary: true };
+firstPageResponse = { movie_index: 'combined', ratings: 'rating-3', reviews: 'review-4', unchanged: true };
+await initialLoadSandbox.reloadCatalogData(warmOptions);
+assert.deepEqual(catalogPageArgs.at(-1), { p_page: 1, p_movie_index: 'combined', p_ratings: 'rating-3' });
+assert.equal(firstPageReads, combinedReadsBeforePrefetch + 2, 'An unchanged window needs one conditional request');
+assert.equal(revisionReads.length, revisionReadsBeforePage, 'Warm returns also use the single page RPC');
+assert.equal(initialLoadSandbox.catalogReviewRevisionHint, 'review-4');
 assert.equal(initialLoadSandbox.allMovies, firstPage);
+firstPageResponse = { movie_index: 'combined', ratings: 'rating-4', reviews: 'review-4', page: 1, total: 686,
+  rating_stats: [{ movie_id: firstPage[0].id }] };
+await initialLoadSandbox.reloadCatalogData(warmOptions);
+assert.equal(initialLoadSandbox.catalogRatingSummaryRevision, 'rating-4');
+assert.equal(initialLoadSandbox.allMovies, firstPage, 'Rating changes preserve the loaded movies and links');
 
+firstPageResponse = { ...firstPageResponse, movies: firstPage };
 const rpcReadsBeforeLoaderPrefetch = firstPageReads;
 const loaderPrefetch = await initialLoadSandbox.readCatalogWindowData(1, { firstPageRequest: Promise.resolve(firstPageResponse) });
 assert.equal(loaderPrefetch.windowSnapshot.movies, firstPage);

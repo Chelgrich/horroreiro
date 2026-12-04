@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-04 — Revalidate catalog pages in a single public request
+
+- The ordinary catalog reads its card rows, external links, rating aggregates, pagination and revisions from one SQL snapshot. A warm return supplies its movie and rating versions. Matching versions return metadata only, and a rating-only change returns aggregates for the visible page.
+- Each site proxy process keeps up to 32 anonymous page snapshots and checks their versions with Supabase before reuse. Personal data and full-index filtering keep their existing paths. The bounded cold fallback remains available.
+
 ## 2026-12-04 — Request reviewed movie IDs when the catalog filter needs them
 
 - The catalog reads all public reviewed movie IDs only for the active review filter, including a direct filter URL. The filter waits for the complete set and reuses a saved or cross-tab set when the review revision matches. If the read fails, the filter keeps confirmed results or shows an error when no complete result is available.

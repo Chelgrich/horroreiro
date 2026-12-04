@@ -74,6 +74,34 @@ try {
   const other = await onRequest({ env, request: request('/rest/v1/movie_reviews', probeOptions) });
   assert.equal(other.headers.get('Server-Timing'), null);
 
+  const catalogPath = '/rest/v1/rpc/get_catalog_page_snapshot?p_page=1';
+  const publicOptions = { headers: { apikey: env.SUPABASE_ANON_KEY } };
+  const fullPage = { movie_index: 'old', ratings: 'r1', reviews: 'v1', page: 1, total: 1, movies: [{ id: 'one' }], rating_stats: [] };
+  let upstreamPage = fullPage;
+  const catalogRequests = [];
+  const generalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    catalogRequests.push({ url, auth: options.headers.get('authorization') });
+    return Response.json(upstreamPage);
+  };
+  const catalog = async (path = catalogPath, options = publicOptions) => (await onRequest({ env, request: request(path, options) })).json();
+  assert.deepEqual(await catalog(), fullPage);
+  assert.equal(catalogRequests.at(-1).url.searchParams.get('p_movie_index'), null);
+  upstreamPage = { movie_index: 'old', ratings: 'r1', reviews: 'v2', unchanged: true };
+  assert.deepEqual(await catalog(), { ...fullPage, reviews: 'v2' });
+  assert.equal(catalogRequests.at(-1).url.searchParams.get('p_movie_index'), 'old');
+  assert.equal(catalogRequests.at(-1).url.searchParams.get('p_ratings'), 'r1');
+  assert.deepEqual(await catalog(catalogPath + '&p_movie_index=old&p_ratings=r1'), upstreamPage);
+  assert.deepEqual(await catalog(catalogPath, { headers: { ...publicOptions.headers, authorization: 'Bearer user' } }), upstreamPage);
+  assert.equal(catalogRequests.at(-1).url.searchParams.get('p_movie_index'), null);
+  upstreamPage = { ...fullPage, movie_index: 'new', movies: [{ id: 'one', title: 'Edited' }] };
+  assert.deepEqual(await catalog(), upstreamPage);
+  upstreamPage = { movie_index: 'new', ratings: 'r2', reviews: 'v2', page: 1, total: 1, rating_stats: [{ movie_id: 'one' }] };
+  assert.equal((await catalog()).movies[0].title, 'Edited');
+  assert.equal(catalogRequests.at(-1).url.searchParams.get('p_movie_index'), 'new');
+  assert.equal(catalogRequests.length, 6);
+  globalThis.fetch = generalFetch;
+
   const body = JSON.stringify({ movie_id: 'movie', rating: 8 });
   await onRequest({ env, request: request('/rest/v1/movie_ratings?on_conflict=movie_id%2Cuser_id', {
     method: 'POST', body, headers: { apikey: env.SUPABASE_ANON_KEY, Origin: 'https://site.test', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' }

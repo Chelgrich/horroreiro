@@ -239,7 +239,7 @@ for (const [htmlPreloads, expectedNewPreloads] of [
     localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null },
     AbortController, setTimeout, clearTimeout,
     fetch(url, { credentials, headers }) {
-      assert.equal(url, '/supabase/rest/v1/rpc/get_catalog_page?p_page=1');
+      assert.equal(url, '/supabase/rest/v1/rpc/get_catalog_page_snapshot?p_page=1');
       assert.equal(credentials, 'omit');
       assert.equal(headers.apikey, 'public-fixture-key');
       startupEvents.push('catalog-data');

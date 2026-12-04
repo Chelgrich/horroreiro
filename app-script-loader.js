@@ -28,7 +28,7 @@
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2400);
-    return fetch('/supabase/rest/v1/rpc/get_catalog_page?p_page=1', {
+    return fetch('/supabase/rest/v1/rpc/get_catalog_page_snapshot?p_page=1', {
       credentials: 'omit',
       headers: { apikey: key, Authorization: `Bearer ${key}` },
       signal: controller.signal
