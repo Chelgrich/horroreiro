@@ -525,6 +525,35 @@ try {
   readyProfile.resolve();
   await initialization;
   assert.equal(page.innerHTML, feedHtml, 'Completing preferences must preserve the rendered feed');
+
+  const warmReads = [];
+  const warmPage = {
+    innerHTML: '<existing-notification-cards>',
+    querySelector: selector => selector === '.notifications-page-list' ? {} : null,
+    querySelectorAll: () => []
+  };
+  const warm = createNotificationsPageController({
+    notificationsPage: warmPage,
+    getCurrentUser: () => viewer, shouldUseAuthenticatedUi: () => true,
+    hasWarmStartedPageDom: () => true,
+    readWarmStartState: () => ({ filter: 'replies', visibleLimit: 48, index: [], items: [] }),
+    async restoreSession({ onViewerRestored }) { onViewerRestored(viewer); },
+    bindSharedAuthStateListener() {}, bindUserPageRailControls() {},
+    supabaseClient: {
+      rpc: () => assert.fail('A warm notification view must reuse its hydrated cards'),
+      from(table) {
+        warmReads.push(table);
+        const query = { select: () => query, eq: () => query, order: () => query,
+          limit: async () => ({ data: [] }), maybeSingle: async () => ({ data: {} }) };
+        return query;
+      }
+    }
+  });
+  await warm.initNotificationsPage();
+  assert.deepEqual(warmReads, ['notification_preferences', 'notification_deliveries']);
+  assert.equal(warmPage.innerHTML, '<existing-notification-cards>');
+  assert.equal(warm.getWarmStartState().filter, 'replies');
+  assert.equal(warm.getWarmStartState().visibleLimit, 48);
 } finally {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;

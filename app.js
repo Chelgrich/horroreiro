@@ -5540,6 +5540,7 @@ function createSecondaryPageDomSnapshotPayload() {
     return null;
   }
 
+  const notificationState = page === 'notifications' ? notificationsPageController?.getWarmStartState() : null;
   return {
     version: SECONDARY_PAGE_DOM_SNAPSHOT_VERSION,
     buildVersion: APP_BUILD_VERSION,
@@ -5550,7 +5551,8 @@ function createSecondaryPageDomSnapshotPayload() {
     dataMutationStamp: getDataMutationStamp(),
     dataDependencyStamps: getRawLocalDataDependencyStamps(),
     scrollY: Math.max(0, Math.round(window.scrollY || 0)),
-    pageHtml
+    pageHtml,
+    ...(notificationState ? { notificationState } : {})
   };
 }
 
@@ -16880,6 +16882,11 @@ function getNotificationsPageControllerContext() {
     supabaseClient,
     getCurrentUser: () => currentUser,
     hasWarmStartedPageDom: hasWarmStartedSecondaryPageDom,
+    readWarmStartState: () => {
+      const warmStart = window.__HORROREIRO_PAGE_WARM_START__;
+      return warmStart && warmStart.userId === currentUser?.id && warmStart.buildVersion === APP_BUILD_VERSION
+        ? warmStart.notificationState : null;
+    },
     shouldUseAuthenticatedUi,
     restoreSession,
     bindSharedAuthStateListener,

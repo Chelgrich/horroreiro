@@ -161,6 +161,7 @@
       (!currentBuildVersion || String(snapshot.buildVersion || '') === currentBuildVersion) &&
       typeof snapshot.pageHtml === 'string' &&
       snapshot.pageHtml.trim() &&
+      (snapshot.page !== 'notifications' || !snapshot.userId || snapshot.notificationState) &&
       Number.isFinite(age) &&
       age >= 0 &&
       age <= SECONDARY_PAGE_DOM_SNAPSHOT_MAX_AGE_MS &&
@@ -215,8 +216,16 @@
       didStart: true,
       page: snapshot.page,
       routeKey: snapshot.routeKey,
-      savedAt: snapshot.savedAt
+      savedAt: snapshot.savedAt,
+      buildVersion: snapshot.buildVersion,
+      userId: snapshot.userId,
+      notificationState: snapshot.notificationState
     };
+
+    if (snapshot.notificationState) {
+      restoreNotificationScroll(snapshot, scrollIntentBaseline);
+      return;
+    }
 
     const scrollY = Number(snapshot.scrollY || 0);
 
@@ -229,6 +238,34 @@
         window.scrollTo(0, scrollY);
       });
     }
+  }
+
+  function restoreNotificationScroll(snapshot, baseline) {
+    const root = document.documentElement;
+    const { anchor } = snapshot.notificationState;
+    const restore = () => {
+      if (hasWindowScrollIntentAfter(baseline)) return;
+      const card = anchor?.id && document.querySelector(
+        `#notificationsPage [data-notification-event-id="${CSS.escape(anchor.id)}"]`
+      );
+      const top = card && Number.isFinite(anchor.top)
+        ? window.scrollY + card.getBoundingClientRect().top - anchor.top
+        : Number(snapshot.scrollY || 0);
+      if (Number.isFinite(top)) window.scrollTo({ top, behavior: 'instant' });
+    };
+
+    if (root.classList.contains('app-styles-ready')) {
+      restore();
+      return;
+    }
+    // The shell has no scroll height until its stylesheet bundle is ready.
+    const observer = new MutationObserver(() => {
+      if (root.classList.contains('app-styles-ready')) {
+        observer.disconnect();
+        restore();
+      } else if (root.classList.contains('app-load-failed')) observer.disconnect();
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
   }
 
   warmStartPage();

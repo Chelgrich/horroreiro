@@ -1,5 +1,10 @@
 # Recent Changes
 
+## 2026-12-04 — Restore notification views when coming back
+
+- The same-tab notifications snapshot now keeps the filter, hydrated pages and the viewport anchor along with its HTML. The stored position is applied when styles are ready, and the controller adopts the existing cards after the same viewer's session is restored.
+- Revalidation checks delivery metadata in the background and retains the displayed window when new cards arrive. The snapshot uses the existing build, viewer, age and data-stamp boundaries.
+
 ## 2026-12-04 — Return movie data and excerpts with notification pages
 
 - Both the first page and later reads by event ID return compact film links, digest cards with their preferred-poster alternatives, and discussion excerpts. The page no longer makes separate reads for these fields, and still reuses public actor profiles.

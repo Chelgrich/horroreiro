@@ -41,6 +41,7 @@ export function createNotificationsPageController(context = {}) {
     supabaseClient = null,
     getCurrentUser,
     hasWarmStartedPageDom,
+    readWarmStartState,
     shouldUseAuthenticatedUi,
     restoreSession,
     bindSharedAuthStateListener,
@@ -115,9 +116,45 @@ export function createNotificationsPageController(context = {}) {
     notificationPreferenceRequestKeys.clear();
     clearNotificationReadDwellTimers();
     notificationReadObserver?.disconnect();
-    if (viewer && preserveWarmDom) return;
+    if (viewer && preserveWarmDom && restoreWarmStartState()) return;
     if (viewer) renderNotificationsPageLoading();
     else renderNotificationsPageAuthGate();
+  }
+
+  function getWarmStartState() {
+    if (!hasLoadedFeed || !viewer || !shouldUseAuthenticatedUi() || viewer.id !== getCurrentUser()?.id) return null;
+    let anchor = null;
+    for (const card of notificationsPage.querySelectorAll('[data-notification-event-id]')) {
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
+      anchor = { id: card.dataset.notificationEventId, top: rect.top };
+      break;
+    }
+    return {
+      filter: notificationsPageFilter,
+      visibleLimit: Math.min(visibleLimit, NOTIFICATIONS_HISTORY_LIMIT),
+      index: notificationsPageIndex,
+      items: notificationsPageItems,
+      anchor
+    };
+  }
+
+  function restoreWarmStartState() {
+    const state = readWarmStartState();
+    if (!state || !Array.isArray(state.index) || !Array.isArray(state.items) ||
+        state.index.length > NOTIFICATIONS_HISTORY_LIMIT || state.items.length > NOTIFICATIONS_HISTORY_LIMIT ||
+        !Number.isInteger(state.visibleLimit) || state.visibleLimit < NOTIFICATIONS_PAGE_SIZE ||
+        state.visibleLimit > NOTIFICATIONS_HISTORY_LIMIT ||
+        !NOTIFICATIONS_PAGE_FILTERS.some(filter => filter.key === state.filter) ||
+        !notificationsPage.querySelector('.notifications-page-list')) return false;
+    notificationsPageFilter = state.filter;
+    visibleLimit = state.visibleLimit;
+    updateNotificationWindow(state.index, state.items);
+    hasLoadedFeed = true;
+    bindUserPageRailControls(notificationsPage);
+    bindNotificationsPageReadTracking();
+    syncNextNotificationPage();
+    return true;
   }
 
   function getNotificationEventTimestampMs(item) {
@@ -918,7 +955,10 @@ export function createNotificationsPageController(context = {}) {
     panel.querySelector('[data-notification-preferences-retry]').hidden = !didFailPreferences;
     for (const input of panel.querySelectorAll('[data-notification-preference-key]')) {
       const key = input.dataset.notificationPreferenceKey;
-      input.checked = Boolean(notificationsPagePreferences?.[key]);
+      if (notificationsPagePreferences) {
+        input.checked = Boolean(notificationsPagePreferences[key]);
+        input.toggleAttribute('checked', input.checked);
+      }
       input.disabled = !notificationsPagePreferences || notificationPreferenceRequestKeys.has(key);
     }
   }
@@ -1441,9 +1481,9 @@ export function createNotificationsPageController(context = {}) {
     return true;
   }
 
-  function getMissingVisibleIds(index = notificationsPageIndex, rows = notificationsPageItems) {
+  function getMissingVisibleIds(index = notificationsPageIndex, rows = notificationsPageItems, limit = visibleLimit) {
     const available = new Set(rows.map(item => item.id));
-    return getFilteredNotificationIndex(index).slice(0, visibleLimit)
+    return getFilteredNotificationIndex(index).slice(0, limit)
       .filter(entry => !available.has(entry.id)).map(entry => entry.id);
   }
 
@@ -1546,14 +1586,18 @@ export function createNotificationsPageController(context = {}) {
     return request.ready;
   }
 
-  function refreshNotificationsPage() {
+  function refreshNotificationsPage({ waitForProfile } = {}) {
     if (!viewer || pageRequest || isNotificationsPageMarkingAllRead || isNotificationsPageClearingAll) return;
     if (!hasLoadedFeed) return loadNotificationsPage();
     return runFeedRequest(async (actor, isCurrent) => {
       const index = sortNotificationItems(await fetchNotificationIndex(actor));
       if (!isCurrent()) return;
       const previous = notificationsPageItems;
-      const newIds = getMissingVisibleIds(index, previous);
+      const currentFilter = notificationsPageFilter;
+      const currentLimit = visibleLimit;
+      const lastVisible = getVisibleNotificationItems().at(-1)?.id;
+      const keptLimit = Math.max(currentLimit, getFilteredNotificationIndex(index).findIndex(item => item.id === lastVisible) + 1);
+      const newIds = getMissingVisibleIds(index, previous, keptLimit);
       if (!newIds.length && index.length === notificationsPageIndex.length && index.every((entry, position) => {
         const saved = notificationsPageIndex[position];
         return entry.id === saved.id && entry.readAt === saved.readAt;
@@ -1562,9 +1606,10 @@ export function createNotificationsPageController(context = {}) {
       if (newIds.length) {
         const rows = await fetchNotificationItems(newIds);
         if (!isCurrent()) return;
-        items = await hydrateNotificationActors(rows);
+        items = await hydrateNotificationActors(rows, waitForProfile);
         if (!isCurrent()) return;
       }
+      if (notificationsPageFilter === currentFilter && visibleLimit === currentLimit) visibleLimit = keptLimit;
       updateNotificationWindow(index, [...previous, ...items]);
       syncFeedDom(previous);
     }, { background: true });
@@ -1583,16 +1628,24 @@ export function createNotificationsPageController(context = {}) {
 
     let firstFeed;
     const sessionReady = restoreSession({
-      onViewerRestored: () => { firstFeed = loadNotificationsPage({ waitForProfile: () => sessionReady }); }
+      onViewerRestored: () => { firstFeed = startRestoredFeed(() => sessionReady); }
     });
     await sessionReady;
     await (firstFeed ?? loadNotificationsPage());
+  }
+
+  async function startRestoredFeed(waitForProfile) {
+    syncViewer();
+    if (!hasLoadedFeed) return loadNotificationsPage({ waitForProfile });
+    loadNotificationPreferences();
+    void refreshNotificationsPage({ waitForProfile });
   }
 
   return {
     initNotificationsPage,
     loadNotificationsPage,
     refreshNotificationsPage,
+    getWarmStartState,
     syncViewer,
     handleNotificationsPageClick,
     handleNotificationsPagePreferenceChange,

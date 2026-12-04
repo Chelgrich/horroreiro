@@ -538,6 +538,7 @@ Notifications page:
 - the feed and its settings start independent reads as soon as session restoration accepts the viewer. Settings update their own controls, and digest poster selection waits for the profile preference when needed;
 - unread indicator appears in header/account menu;
 - the feed hydrates 24 cards at a time. Each page response includes its films, digest posters and discussion excerpts. Its 80-event index supplies complete filter counts and the IDs to load on scroll. The header refresh tick checks the index, loads new cards within the displayed window, and patches surviving DOM in place. Viewer changes and confirmed writes invalidate outstanding work;
+- the secondary page snapshot stores the notifications filter, hydrated items and viewport anchor together with its HTML. Restore scroll after styles are ready and adopt the mounted cards after session restoration. Revalidate the delivery index without resetting the window;
 - read state is not set by random click; current behavior includes dwell/interaction logic.
 
 Following:

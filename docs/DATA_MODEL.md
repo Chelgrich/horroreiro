@@ -237,6 +237,7 @@ Notification types include:
 Rules:
 
 - Account menu/header unread badge reads notification deliveries.
+- Notifications return state is tab-local and scoped to the same viewer and build. A warm return retains its filter and hydrated cards, then checks the delivery index for changed read state or new events.
 - `get_notifications_start()` and `get_notification_items(p_event_ids uuid[])` are read-only security-invoker RPCs scoped to `auth.uid()` and existing RLS. Startup returns 24 events and a compact index of the most recent 80 deliveries. The same item read serves pagination and live refresh. It deduplicates movie and discussion data inside each response, includes poster URLs only for digest cards, limits excerpts to 320 characters and omits text marked as hidden or deleted. Install `tools/notifications-start.sql` after the catalog poster projection and before the client release.
 - Followed activity is configurable per followed profile.
 - Notifications should avoid nested link conflicts; marking read is interaction/dwell based rather than blind click on card.
