@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Share unread notification polling across tabs
+
+- Tabs for the same viewer reuse the latest unread count until its check expires. A browser lock coordinates the next request and is released after each operation, so any visible tab can continue polling. Read actions update the shared count after the existing write, and a delayed poll cannot reintroduce a count from before that write.
+
 ## 2026-12-04 — Synchronize the unread badge across tabs
 
 - After a confirmed read or clear, open tabs for the same viewer update the unread badge through a browser channel. The message uses the existing count in each tab and makes no Supabase request. Server polling still reconciles external changes.

@@ -420,7 +420,7 @@ After editing `src/directors-admin-app.jsx`, run `npm run build:directors` and c
 - Role is loaded into `currentUserRole`; `isAdmin = currentUserRole === 'admin'`.
 - Admin-only UI must be hidden both structurally and visually.
 - Account menu admin-only items use `data-admin-only-menu-item="true"` and `hidden`.
-- The header refreshes the unread notification count once a minute in visible signed-in tabs. It stops the timer on logout or when the tab is hidden and checks the count cache when the tab becomes visible. Scheduled reads skip in-flight requests. Successful read and clear actions also update the badges in other open tabs for the same viewer through a browser channel.
+- Visible signed-in headers schedule the next unread check from the most recent shared check. A per-viewer browser lock serializes the count read and read-state writes, and a fresh shared count lets other tabs skip that read. The lock lasts for the operation so another visible tab can continue after the first closes. Confirmed counts and read actions update the other headers through the existing browser channel.
 - CSS must include `.auth-popover-item[hidden] { display: none; }` because `.auth-popover-item` normally has `display: flex`.
 - Production admin-only pages should still enforce checks in JS, not just hidden links.
 

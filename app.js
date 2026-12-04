@@ -535,6 +535,8 @@ let notificationsUnreadUserId = '';
 let notificationsUnreadRefreshPromise = null;
 let notificationsUnreadFetchedAt = 0;
 let notificationsUnreadRequestedAt = 0;
+let notificationsUnreadUpdatedAt = 0;
+const NOTIFICATIONS_UNREAD_SNAPSHOT_KEY = 'horroreiro_notifications_unread_v1';
 const notificationsUnreadChannel = typeof BroadcastChannel === 'function'
   ? new BroadcastChannel('horroreiro-notifications-unread')
   : null;
@@ -7785,10 +7787,15 @@ async function loadAccountHeaderController() {
   accountHeaderController ??= createAccountHeaderController({
     openLogin: openAuthModal,
     logout: logoutCurrentUser,
-    unreadRefreshInterval: NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS,
-    refreshUnread: options => {
-      if (!notificationsUnreadRefreshPromise) void refreshNotificationsUnreadCount(options);
+    getUnreadRefreshDelay: () => {
+      const lastCheck = Math.max(notificationsUnreadFetchedAt, notificationsUnreadRequestedAt);
+      return lastCheck
+        ? Math.max(0, lastCheck + NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS - Date.now())
+        : NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS;
+    },
+    refreshUnread: () => {
       void notificationsPageController?.refreshNotificationsPage();
+      return refreshNotificationsUnreadCount();
     },
     restoreCurrentPageLink, isSameCurrentPageUrl, disableCurrentPageLink,
     links: {
@@ -7815,7 +7822,10 @@ async function loadAccountHeaderController() {
     onImportPickerCancel: () => showAppMessage('Файл не выбран. Импорт Letterboxd не запускался.', 'info', true)
   });
   if (notificationsUnreadChannel) {
-    notificationsUnreadChannel.onmessage = event => applyNotificationsUnreadChange(event.data);
+    notificationsUnreadChannel.onmessage = ({ data }) => {
+      if (data?.kind === 'snapshot') applyNotificationsUnreadSnapshot(data);
+      else applyNotificationsUnreadChange(data);
+    };
   }
 }
 
@@ -16820,28 +16830,101 @@ function resetNotificationsUnreadCount() {
   notificationsUnreadUserId = '';
   notificationsUnreadFetchedAt = 0;
   notificationsUnreadRequestedAt = 0;
+  notificationsUnreadUpdatedAt = 0;
   notificationsUnreadRefreshPromise = null;
+}
+
+function validNotificationsUnreadSnapshot(snapshot, userId) {
+  return snapshot?.userId === userId && Number.isSafeInteger(snapshot.count) && snapshot.count >= 0 &&
+    Number.isFinite(snapshot.checkedAt) && snapshot.checkedAt > 0 && snapshot.checkedAt <= Date.now() &&
+    Number.isFinite(snapshot.updatedAt) && snapshot.updatedAt >= snapshot.checkedAt;
+}
+
+function readNotificationsUnreadSnapshot(userId) {
+  try {
+    const snapshot = JSON.parse(localStorage.getItem(NOTIFICATIONS_UNREAD_SNAPSHOT_KEY));
+    return validNotificationsUnreadSnapshot(snapshot, userId) ? snapshot : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyNotificationsUnreadSnapshot(snapshot) {
+  const userId = currentUser?.id;
+  if (!userId || !shouldUseAuthenticatedUi() || !validNotificationsUnreadSnapshot(snapshot, userId) ||
+      snapshot.updatedAt < notificationsUnreadUpdatedAt) return;
+  notificationsUnreadUserId = userId;
+  notificationsUnreadCount = snapshot.count;
+  notificationsUnreadFetchedAt = snapshot.checkedAt;
+  notificationsUnreadUpdatedAt = snapshot.updatedAt;
+  accountHeaderController.syncBadge(snapshot.count);
+  accountHeaderController.rescheduleUnreadRefresh();
+}
+
+function publishNotificationsUnreadSnapshot(userId, count, checkedAt, updatedAt) {
+  const snapshot = { kind: 'snapshot', userId, count, checkedAt, updatedAt };
+  try {
+    localStorage.setItem(NOTIFICATIONS_UNREAD_SNAPSHOT_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Sharing with already open tabs still works when storage is disabled.
+  }
+  applyNotificationsUnreadSnapshot(snapshot);
+  notificationsUnreadChannel?.postMessage(snapshot);
+}
+
+function withNotificationsUnreadLock(userId, task) {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return Promise.resolve().then(() => task(false));
+
+  let acquired = false;
+  return locks.request(`${NOTIFICATIONS_UNREAD_SNAPSHOT_KEY}:${userId}`, () => {
+    acquired = true;
+    return task(true);
+  }).catch(error => {
+    if (acquired) throw error;
+    return task(false);
+  });
 }
 
 function applyNotificationsUnreadChange(change) {
   const { userId, all, confirmedAt } = change || {};
   if (!userId || userId !== currentUser?.id || !shouldUseAuthenticatedUi() ||
-      typeof all !== 'boolean' || !Number.isFinite(confirmedAt) || confirmedAt < notificationsUnreadRequestedAt) return;
+      typeof all !== 'boolean' || !Number.isFinite(confirmedAt) ||
+      confirmedAt < Math.max(notificationsUnreadRequestedAt, notificationsUnreadUpdatedAt)) return;
 
   if (!all && (notificationsUnreadUserId !== userId || !notificationsUnreadFetchedAt)) return;
   notificationsUnreadRefreshPromise = null;
   notificationsUnreadCount = all ? 0 : Math.max(0, notificationsUnreadCount - 1);
+  notificationsUnreadUpdatedAt = confirmedAt;
   if (all) {
     notificationsUnreadUserId = userId;
     notificationsUnreadFetchedAt = confirmedAt;
+    accountHeaderController.rescheduleUnreadRefresh();
   }
   accountHeaderController.syncBadge(notificationsUnreadCount);
 }
 
-function publishNotificationsUnreadChange(userId, { all = false } = {}) {
-  const change = { userId, all, confirmedAt: Date.now() };
-  applyNotificationsUnreadChange(change);
-  notificationsUnreadChannel?.postMessage(change);
+function commitNotificationsUnreadChange(userId, write, { all = false } = {}) {
+  return withNotificationsUnreadLock(userId, async coordinated => {
+    if (currentUser?.id !== userId || !shouldUseAuthenticatedUi()) return { data: [], error: null };
+    const result = await write();
+    if (result.error || (!all && !result.data?.length) ||
+        currentUser?.id !== userId || !shouldUseAuthenticatedUi()) return result;
+
+    const confirmedAt = Date.now();
+    const stored = coordinated ? readNotificationsUnreadSnapshot(userId) : null;
+    if (coordinated && (all || stored)) {
+      publishNotificationsUnreadSnapshot(
+        userId, all ? 0 : Math.max(0, stored.count - 1),
+        all ? confirmedAt : stored.checkedAt, Math.max(confirmedAt, (stored?.updatedAt || 0) + 1)
+      );
+    } else {
+      const change = { userId, all, confirmedAt };
+      applyNotificationsUnreadChange(change);
+      notificationsUnreadChannel?.postMessage(change);
+    }
+    return result;
+  });
 }
 
 async function refreshNotificationsUnreadCount({ force = false } = {}) {
@@ -16866,9 +16949,7 @@ async function refreshNotificationsUnreadCount({ force = false } = {}) {
     return notificationsUnreadRefreshPromise;
   }
 
-  notificationsUnreadUserId = currentUserId;
-  notificationsUnreadRequestedAt = Date.now();
-  const fetchCount = async () => supabaseClient
+  const fetchCount = () => supabaseClient
     .from('notification_deliveries')
     .select('event_id', { count: 'exact', head: true })
     .eq('recipient_id', currentUserId)
@@ -16876,29 +16957,42 @@ async function refreshNotificationsUnreadCount({ force = false } = {}) {
   const isCurrent = () => notificationsUnreadRefreshPromise === request &&
     String(currentUser?.id) === currentUserId && shouldUseAuthenticatedUi();
 
-  const request = (async () => {
-    try {
-      const { count, error } = await fetchCount();
-      if (!isCurrent()) return 0;
-      if (error) {
-        if (!isNotificationsUnavailableError(error)) throw error;
-        areNotificationsUnavailable = true;
-      }
-
-      notificationsUnreadCount = error ? 0 : Number(count || 0);
-      notificationsUnreadFetchedAt = Date.now();
-      accountHeaderController.syncBadge(notificationsUnreadCount);
+  const request = withNotificationsUnreadLock(currentUserId, async coordinated => {
+    if (!isCurrent()) return 0;
+    const stored = coordinated ? readNotificationsUnreadSnapshot(currentUserId) : null;
+    if (!force && stored && stored.updatedAt >= notificationsUnreadUpdatedAt &&
+        Date.now() - stored.checkedAt < NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS) {
+      applyNotificationsUnreadSnapshot(stored);
       return notificationsUnreadCount;
-    } catch (error) {
-      if (!isCurrent()) return 0;
-      console.warn('Ошибка загрузки счётчика уведомлений:', error);
-      notificationsUnreadCount = 0;
-      accountHeaderController.syncBadge(0);
-      return 0;
-    } finally {
-      if (notificationsUnreadRefreshPromise === request) notificationsUnreadRefreshPromise = null;
     }
-  })();
+    if (!force && Date.now() - notificationsUnreadFetchedAt < NOTIFICATIONS_UNREAD_REFRESH_INTERVAL_MS) {
+      return notificationsUnreadCount;
+    }
+
+    const checkedAt = Date.now();
+    notificationsUnreadRequestedAt = checkedAt;
+    const abort = new AbortController();
+    const timeoutId = setTimeout(() => abort.abort(), 3500);
+    const { count, error } = await Promise.resolve(fetchCount().retry(false).abortSignal(abort.signal))
+      .finally(() => clearTimeout(timeoutId));
+    if (!isCurrent()) return 0;
+    if (error) {
+      if (isNotificationsUnavailableError(error)) areNotificationsUnavailable = true;
+      throw error;
+    }
+    const confirmedCount = Number(count || 0);
+    const updatedAt = Math.max(checkedAt, (stored?.updatedAt || 0) + 1, notificationsUnreadUpdatedAt + 1);
+    if (coordinated) publishNotificationsUnreadSnapshot(currentUserId, confirmedCount, checkedAt, updatedAt);
+    else applyNotificationsUnreadSnapshot({ userId: currentUserId, count: confirmedCount, checkedAt, updatedAt });
+    return notificationsUnreadCount;
+  }).catch(error => {
+    if (!isCurrent()) return 0;
+    console.warn('Ошибка загрузки счётчика уведомлений:', error);
+    return notificationsUnreadCount;
+  }).finally(() => {
+    if (notificationsUnreadRefreshPromise === request) notificationsUnreadRefreshPromise = null;
+  });
+  notificationsUnreadUserId = currentUserId;
   notificationsUnreadRefreshPromise = request;
   return request;
 }
@@ -16944,7 +17038,7 @@ function getNotificationsPageControllerContext() {
       areNotificationsUnavailable = Boolean(value);
     },
     refreshNotificationsUnreadCount,
-    publishNotificationsUnreadChange
+    commitNotificationsUnreadChange
   };
 }
 

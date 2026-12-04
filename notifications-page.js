@@ -67,7 +67,7 @@ export function createNotificationsPageController(context = {}) {
     isNotificationsUnavailableError,
     setNotificationsUnavailable,
     refreshNotificationsUnreadCount,
-    publishNotificationsUnreadChange
+    commitNotificationsUnreadChange
   } = context;
 
   let notificationsPageItems = [];
@@ -1192,19 +1192,18 @@ export function createNotificationsPageController(context = {}) {
     pendingReads.add(normalizedEventId);
     try {
       const readAt = new Date().toISOString();
-      const { data, error } = await supabaseClient
+      const { error } = await commitNotificationsUnreadChange(actor.id, () => supabaseClient
         .from('notification_deliveries')
         .update({ read_at: readAt })
         .eq('recipient_id', actor.id)
         .eq('event_id', normalizedEventId)
         .is('read_at', null)
-        .select('event_id');
+        .select('event_id'));
       if (viewer !== actor) return;
       if (error) {
         if (isNotificationsUnavailableError(error)) setNotificationsUnavailable(true);
         throw error;
       }
-      if (data?.length) publishNotificationsUnreadChange(actor.id);
       feedVersion += 1;
       const currentItem = getNotificationItemByEventId(normalizedEventId);
       if (!currentItem || currentItem.readAt) return;
@@ -1244,11 +1243,11 @@ export function createNotificationsPageController(context = {}) {
 
     try {
       const readAt = new Date().toISOString();
-      const { error } = await supabaseClient
+      const { error } = await commitNotificationsUnreadChange(actor.id, () => supabaseClient
         .from('notification_deliveries')
         .update({ read_at: readAt })
         .eq('recipient_id', actor.id)
-        .is('read_at', null);
+        .is('read_at', null), { all: true });
       if (viewer !== actor) return;
 
       if (error) {
@@ -1264,7 +1263,6 @@ export function createNotificationsPageController(context = {}) {
         ...item,
         readAt: item.readAt || readAt
       })));
-      publishNotificationsUnreadChange(actor.id, { all: true });
     } catch (error) {
       if (viewer !== actor) return;
       console.error('Ошибка отметки уведомлений прочитанными:', error);
@@ -1295,10 +1293,10 @@ export function createNotificationsPageController(context = {}) {
       renderNotificationsPage();
 
       try {
-        const { error } = await supabaseClient
+        const { error } = await commitNotificationsUnreadChange(actor.id, () => supabaseClient
           .from('notification_deliveries')
           .delete()
-          .eq('recipient_id', actor.id);
+          .eq('recipient_id', actor.id), { all: true });
         if (viewer !== actor) return;
 
         if (error) {
@@ -1313,7 +1311,6 @@ export function createNotificationsPageController(context = {}) {
         feedVersion += 1;
         updateNotificationWindow([]);
         visibleLimit = NOTIFICATIONS_PAGE_SIZE;
-        publishNotificationsUnreadChange(actor.id, { all: true });
       } catch (error) {
         if (viewer !== actor) return;
         console.error('Ошибка очистки уведомлений:', error);

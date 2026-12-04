@@ -1,7 +1,7 @@
 export function createAccountHeaderController({
   openLogin, logout, restoreCurrentPageLink, isSameCurrentPageUrl, disableCurrentPageLink,
   links, actions, onImportPickerOpen, onImportFileChange, onImportPickerCancel,
-  refreshUnread, unreadRefreshInterval
+  refreshUnread, getUnreadRefreshDelay
 }) {
   const byId = id => document.getElementById(id);
   const controls = byId('authControls');
@@ -34,13 +34,24 @@ export function createAccountHeaderController({
 
   function syncUnreadTimer() {
     if (canRefreshUnread()) {
-      unreadTimer ??= setInterval(() => {
-        if (canRefreshUnread()) refreshUnread({ force: true });
-      }, unreadRefreshInterval);
+      unreadTimer ??= setTimeout(async () => {
+        unreadTimer = null;
+        try {
+          if (canRefreshUnread()) await refreshUnread();
+        } finally {
+          syncUnreadTimer();
+        }
+      }, getUnreadRefreshDelay());
     } else if (unreadTimer !== null) {
-      clearInterval(unreadTimer);
+      clearTimeout(unreadTimer);
       unreadTimer = null;
     }
+  }
+
+  function rescheduleUnreadRefresh() {
+    clearTimeout(unreadTimer);
+    unreadTimer = null;
+    syncUnreadTimer();
   }
 
   function close() {
@@ -96,7 +107,11 @@ export function createAccountHeaderController({
   }
 
   function sync({ userId, isAdmin, hasAdminRole = isAdmin, showAddMovie, displayName, avatarUrl, unreadCount, settingsOpen, ready }) {
-    if (viewerId !== userId || userId === null) close();
+    if (viewerId !== userId || userId === null) {
+      close();
+      clearTimeout(unreadTimer);
+      unreadTimer = null;
+    }
     viewerId = userId;
     syncUnreadTimer();
     const signedIn = userId !== null;
@@ -177,5 +192,5 @@ export function createAccountHeaderController({
     importInput.click();
   }
 
-  return { sync, syncBadge, close, setActionBusy };
+  return { sync, syncBadge, rescheduleUnreadRefresh, close, setActionBusy };
 }
