@@ -111,6 +111,7 @@ export function createNotificationsPageController(context = {}) {
   let hasLoadedFeed = false;
   let feedVersion = 0;
   const pendingReads = new Set();
+  const pendingActorIds = new Set();
   try {
     localStorage.removeItem('horroreiro_notification_index_v1');
     localStorage.removeItem('horroreiro_notification_index_v1_revision');
@@ -140,6 +141,7 @@ export function createNotificationsPageController(context = {}) {
     isNotificationsPageMarkingAllRead = false;
     isNotificationsPageClearingAll = false;
     pendingReads.clear();
+    pendingActorIds.clear();
     notificationPreferenceWrites.clear();
     clearNotificationReadDwellTimers();
     notificationReadObserver?.disconnect();
@@ -514,26 +516,47 @@ export function createNotificationsPageController(context = {}) {
     return { values: NOTIFICATIONS_DEFAULT_PREFERENCES, confirmed: true };
   }
 
-  async function hydrateNotificationActors(notificationRows, waitForProfile) {
-    if (!notificationRows.length) return [];
-    const actor = viewer;
-    const actorIds = [...new Set(
-      notificationRows
-        .map(item => item.actorId)
-        .filter(Boolean)
-    )];
-    const [profiles] = await Promise.all([
-      fetchPublicProfilesByIds(actorIds, {
-        readMissingProfiles: (ids, readRows) => fetchSharedNotificationRows(actor, ids, {
-          lockName: NOTIFICATION_ACTOR_LOCK_NAME,
-          cacheKey: NOTIFICATION_ACTOR_CACHE_KEY,
-          readRows
-        })
-      }),
-      waitForProfile && notificationRows.some(item => item.digestMovies.length) ? waitForProfile() : null
-    ]);
-    const profilesById = new Map((profiles || []).map(profile => [String(profile.id), profile]));
-    return notificationRows.map(item => ({ ...item, actor: profilesById.get(item.actorId) }));
+  function fetchNotificationActors(currentViewer, actorIds) {
+    return fetchPublicProfilesByIds(actorIds, {
+      readMissingProfiles: (ids, readRows) => fetchSharedNotificationRows(currentViewer, ids, {
+        lockName: NOTIFICATION_ACTOR_LOCK_NAME,
+        cacheKey: NOTIFICATION_ACTOR_CACHE_KEY,
+        readRows
+      })
+    });
+  }
+
+  async function loadVisibleNotificationActors() {
+    const currentViewer = viewer;
+    if (!currentViewer) return;
+    const actorIds = new Set();
+    for (const { actor, actorId } of getVisibleNotificationItems()) {
+      if (actorId && actor === undefined && !pendingActorIds.has(actorId)) actorIds.add(actorId);
+    }
+    if (!actorIds.size) return;
+    for (const id of actorIds) pendingActorIds.add(id);
+
+    try {
+      const profiles = await fetchNotificationActors(currentViewer, [...actorIds]);
+      if (viewer !== currentViewer) return;
+      const profilesById = new Map(profiles.map(profile => [String(profile.id), profile]));
+      for (const item of notificationsPageItems) {
+        if (!actorIds.has(item.actorId)) continue;
+        item.actor = profilesById.get(item.actorId) ?? null;
+        if (!item.actor) continue;
+        const node = getNotificationElementByEventId(item.id);
+        const name = node?.querySelector('[data-notification-actor-name]');
+        const avatar = node?.querySelector('[data-notification-actor-avatar]');
+        if (name) name.innerHTML = getNotificationActorLinkHtml(item.actor);
+        if (avatar) avatar.innerHTML = getNotificationAvatarHtml(item);
+      }
+    } catch (error) {
+      if (viewer === currentViewer) console.warn('Ошибка загрузки авторов уведомлений:', error);
+    } finally {
+      if (viewer === currentViewer) {
+        for (const id of actorIds) pendingActorIds.delete(id);
+      }
+    }
   }
 
   function sortNotificationItems(items) {
@@ -550,7 +573,7 @@ export function createNotificationsPageController(context = {}) {
     const handle = getPublicProfileHandle(actor);
 
     return `
-      <a class="notifications-page-actor" href="${escapeHtml(buildUserPageUrl(handle))}">
+      <a class="notifications-page-actor" href="${escapeHtml(buildUserPageUrl(handle))}" title="${escapeHtml(displayName)}">
         ${escapeHtml(displayName)}
       </a>
     `;
@@ -604,11 +627,15 @@ export function createNotificationsPageController(context = {}) {
       return '<span class="notifications-page-avatar notifications-page-avatar-system" aria-hidden="true">+</span>';
     }
 
-    return getNotificationProfileAvatarHtml(
-      item.actor,
-      'notifications-page-avatar',
-      'small'
-    );
+    const avatarHtml = getNotificationProfileAvatarHtml(item.actor);
+    const actorHandle = item.actor ? getPublicProfileHandle(item.actor) : '';
+    if (!actorHandle) return avatarHtml;
+    return `
+      <a href="${escapeHtml(buildUserPageUrl(actorHandle))}" class="notifications-page-avatar-link"
+        aria-label="Профиль ${escapeHtml(getPublicProfileDisplayName(item.actor))}">
+        ${avatarHtml}
+      </a>
+    `;
   }
 
   function getNotificationBadgeLabelHtml(item) {
@@ -791,43 +818,41 @@ export function createNotificationsPageController(context = {}) {
   }
 
   function getNotificationBodyHtml(item) {
-    const actorHtml = getNotificationActorLinkHtml(item.actor);
     const movieHtml = getNotificationMovieLinkHtml(item.movie);
     let mainHtml = '';
 
     if (item.type === 'review_liked') {
-      mainHtml = `${actorHtml} оценил(а) вашу рецензию к фильму ${movieHtml}.`;
+      mainHtml = `оценил(а) вашу рецензию к фильму ${movieHtml}.`;
     }
     else if (item.type === 'comment_liked') {
-      mainHtml = `${actorHtml} оценил(а) ваш комментарий к фильму ${movieHtml}.`;
+      mainHtml = `оценил(а) ваш комментарий к фильму ${movieHtml}.`;
     }
     else if (item.type === 'comment_reply') {
-      mainHtml = `${actorHtml} ответил(а) на ваш комментарий к фильму ${movieHtml}.`;
+      mainHtml = `ответил(а) на ваш комментарий к фильму ${movieHtml}.`;
     }
     else if (item.type === 'review_comment') {
-      mainHtml = `${actorHtml} оставил(а) комментарий к вашей рецензии к фильму ${movieHtml}.`;
+      mainHtml = `оставил(а) комментарий к вашей рецензии к фильму ${movieHtml}.`;
     }
     else if (item.type === 'followed_rating') {
-      mainHtml = `${actorHtml} оценил(а) фильм ${movieHtml}.`;
+      mainHtml = `оценил(а) фильм ${movieHtml}.`;
     }
     else if (item.type === 'followed_watchlist') {
-      mainHtml = `${actorHtml} добавил(а) фильм ${movieHtml} в «Смотреть позже».`;
+      mainHtml = `добавил(а) фильм ${movieHtml} в «Смотреть позже».`;
     }
     else if (item.type === 'followed_review') {
-      mainHtml = `${actorHtml} написал(а) рецензию к фильму ${movieHtml}.`;
+      mainHtml = `написал(а) рецензию к фильму ${movieHtml}.`;
     }
     else if (item.type === 'profile_followed') {
-      mainHtml = `${actorHtml} начал(а) отслеживать ваш профиль.`;
+      mainHtml = 'начал(а) отслеживать ваш профиль.';
     }
     else if (item.type === 'new_movies_digest') {
       return getNotificationDigestMoviesHtml(item);
     }
-    else {
-      mainHtml = 'Новое уведомление.';
-    }
-
     return `
-      <div class="notifications-page-item-main-text">${mainHtml}</div>
+      <div class="notifications-page-item-main-text">
+        ${mainHtml ? `<div class="notifications-page-actor-name" data-notification-actor-name>${getNotificationActorLinkHtml(item.actor)}</div>` : ''}
+        ${mainHtml || 'Новое уведомление.'}
+      </div>
       ${getNotificationContextHtml(item)}
     `;
   }
@@ -948,20 +973,6 @@ export function createNotificationsPageController(context = {}) {
     const timestampMs = getNotificationEventTimestampMs(item);
     const dateLabel = formatShortDateTime(timestampMs);
     const readClass = item.readAt ? ' is-read' : ' is-unread';
-    const actorHandle = item.actor ? getPublicProfileHandle(item.actor) : '';
-    const actorDisplayName = item.actor ? getPublicProfileDisplayName(item.actor) : '';
-    const avatarHtml = getNotificationAvatarHtml(item);
-    const avatarContentHtml = actorHandle
-      ? `
-        <a
-          href="${escapeHtml(buildUserPageUrl(actorHandle))}"
-          class="notifications-page-avatar-link"
-          aria-label="Профиль ${escapeHtml(actorDisplayName)}"
-        >
-          ${avatarHtml}
-        </a>
-      `
-      : avatarHtml;
 
     return `
       <article
@@ -969,7 +980,7 @@ export function createNotificationsPageController(context = {}) {
         data-notification-event-id="${escapeHtml(item.id)}"
       >
         <div class="notifications-page-avatar-shell">
-          ${avatarContentHtml}
+          <div data-notification-actor-avatar>${getNotificationAvatarHtml(item)}</div>
           ${item.readAt ? '' : '<span class="notifications-page-unread-dot" aria-hidden="true"></span>'}
         </div>
         <div class="notifications-page-item-body">
@@ -1095,6 +1106,7 @@ export function createNotificationsPageController(context = {}) {
     }
     syncNotificationsPageReadAllButtonState();
     syncNextNotificationPage();
+    void loadVisibleNotificationActors();
   }
 
   function renderNotificationsPageLoading() {
@@ -1167,6 +1179,7 @@ export function createNotificationsPageController(context = {}) {
     bindUserPageRailControls(notificationsPage);
     bindNotificationsPageReadTracking();
     syncNextNotificationPage();
+    void loadVisibleNotificationActors();
   }
 
   function syncNotificationPreferenceControls() {
@@ -1750,12 +1763,10 @@ export function createNotificationsPageController(context = {}) {
     return runFeedRequest(async (actor, isCurrent) => {
       const rows = await fetchNotificationItems(actor, ids);
       if (!rows || !isCurrent()) return;
-      const items = await hydrateNotificationActors(rows);
-      if (!isCurrent()) return;
       const previous = notificationsPageItems;
       const missing = new Set(ids);
-      for (const item of items) missing.delete(item.id);
-      updateNotificationWindow(notificationsPageIndex.filter(entry => !missing.has(entry.id)), [...previous, ...items]);
+      for (const item of rows) missing.delete(item.id);
+      updateNotificationWindow(notificationsPageIndex.filter(entry => !missing.has(entry.id)), [...previous, ...rows]);
       syncFeedDom(previous);
     }, { onError: () => {
       didFailNextPage = true;
@@ -1785,7 +1796,8 @@ export function createNotificationsPageController(context = {}) {
       const visibleIds = new Set(getFilteredNotificationIndex(index).slice(0, visibleLimit).map(entry => entry.id));
       const extraRows = needed.length ? await fetchNotificationItems(actor, needed) : [];
       if (!extraRows || !isCurrent()) return;
-      const items = await hydrateNotificationActors([...rows.filter(row => visibleIds.has(row.id)), ...extraRows], waitForProfile);
+      const items = [...rows.filter(row => visibleIds.has(row.id)), ...extraRows];
+      if (waitForProfile && items.some(item => item.digestMovies.length)) await waitForProfile();
       if (!isCurrent()) return;
       didFailNextPage = false;
       updateNotificationWindow(index, items);
@@ -1831,12 +1843,11 @@ export function createNotificationsPageController(context = {}) {
       const rows = await fetchNotificationIndex(actor, scheduled);
       if (!rows || !isCurrent()) return;
       const index = sortNotificationItems(rows);
-      const previous = notificationsPageItems;
       const currentFilter = notificationsPageFilter;
       const currentLimit = visibleLimit;
       const lastVisible = getVisibleNotificationItems().at(-1)?.id;
       const keptLimit = Math.max(currentLimit, getFilteredNotificationIndex(index).findIndex(item => item.id === lastVisible) + 1);
-      const newIds = getMissingVisibleIds(index, previous, keptLimit);
+      const newIds = getMissingVisibleIds(index, notificationsPageItems, keptLimit);
       if (!newIds.length && index.length === notificationsPageIndex.length && index.every((entry, position) => {
         const saved = notificationsPageIndex[position];
         return entry.id === saved.id && entry.readAt === saved.readAt;
@@ -1845,10 +1856,12 @@ export function createNotificationsPageController(context = {}) {
       if (newIds.length) {
         const rows = await fetchNotificationItems(actor, newIds);
         if (!rows || !isCurrent()) return;
-        items = await hydrateNotificationActors(rows, waitForProfile);
+        items = rows;
+        if (waitForProfile && items.some(item => item.digestMovies.length)) await waitForProfile();
         if (!isCurrent()) return;
       }
       if (notificationsPageFilter === currentFilter && visibleLimit === currentLimit) visibleLimit = keptLimit;
+      const previous = notificationsPageItems;
       updateNotificationWindow(index, [...previous, ...items]);
       syncFeedDom(previous);
     }, { background: true });
@@ -1877,6 +1890,7 @@ export function createNotificationsPageController(context = {}) {
     syncViewer();
     if (!hasLoadedFeed) return loadNotificationsPage({ waitForProfile });
     loadNotificationPreferences();
+    void loadVisibleNotificationActors();
     void refreshNotificationsPage({ waitForProfile });
   }
 

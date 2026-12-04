@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Show notification cards before loading their authors
+
+- The first page, pagination and live updates render cards as soon as their feed data is ready. Public author profiles load in the background through the existing same-viewer cache. Names and avatars then update in place in reserved slots, including after a warm return. Movie digests still use the viewer’s poster preference.
+
 ## 2026-12-04 — Start downloading the notification module from HTML
 
 - Both hosted notification routes preload the versioned module alongside the Supabase SDK and the main script. The page initializer still imports it at the usual point, and the preload uses the same URL.

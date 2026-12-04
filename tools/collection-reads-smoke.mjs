@@ -447,6 +447,7 @@ assert.ok(requests.every(request => request.idCount === undefined || request.idC
 
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
+const originalCss = globalThis.CSS;
 const originalCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
 const notificationCache = new Map();
 Object.defineProperty(globalThis, 'caches', {
@@ -465,6 +466,7 @@ Object.defineProperty(globalThis, 'caches', {
 });
 globalThis.document = { addEventListener() {} };
 globalThis.window = { matchMedia: () => ({ matches: false }) };
+globalThis.CSS = { escape: String };
 try {
   const notificationReads = [];
   const readResults = new Map();
@@ -474,10 +476,17 @@ try {
     readResults.set(table, { data, resolve });
   }
   const readyProfile = Promise.withResolvers();
+  const readyAuthor = Promise.withResolvers();
   const settings = { setAttribute() {}, querySelector: () => ({}), querySelectorAll: () => [] };
+  const authorSlots = new Map([
+    ['[data-notification-actor-name]', { innerHTML: '' }],
+    ['[data-notification-actor-avatar]', { innerHTML: '' }]
+  ]);
+  const firstCard = { querySelector: selector => authorSlots.get(selector) };
   const page = {
     innerHTML: '',
     querySelector(selector) {
+      if (selector === '[data-notification-event-id="00"]') return firstCard;
       return selector === '.notifications-page-settings' && this.innerHTML.includes('notifications-page-settings') ? settings : null;
     }
   };
@@ -505,9 +514,15 @@ try {
       await readyProfile.promise;
     },
     escapeHtml: String, buildFollowingPageUrl: () => '/following',
-    fetchPublicProfilesByIds: async () => [],
+    fetchPublicProfilesByIds(ids) {
+      assert.deepEqual(ids, ['author']);
+      notificationReads.push('profiles');
+      return readyAuthor.promise;
+    },
     formatShortDateTime: () => '', getUserPageAvatarLetter: () => '?',
-    getPublicProfileDisplayName: () => 'Viewer', getPublicProfileAvatarUrl: () => '',
+    getPublicProfileDisplayName: profile => profile?.display_name || 'Viewer',
+    getPublicProfileAvatarUrl: profile => profile?.avatar_url || '',
+    getPublicProfileHandle: profile => profile.id, buildUserPageUrl: handle => `/user/${handle}`,
     buildMoviePageUrl: () => '/movie/film', getMovieReviewAnchorId: id => `review-${id}`,
     getMovieContentWarningCoverText: () => 'Protected excerpt',
     isNotificationsUnavailableError(error) { throw error; },
@@ -522,7 +537,7 @@ try {
     notification_events: { type: i < 24 ? 'review_liked' : 'comment_reply' }
   }));
   const rows = index.slice(0, 24).map((row, i) => ({
-    ...row, notification_events: { ...row.notification_events, movie_id: 'film', entity_id: i ? 'review' : 'spoiler' }
+    ...row, notification_events: { ...row.notification_events, movie_id: 'film', actor_id: 'author', entity_id: i ? 'review' : 'spoiler' }
   }));
   readResults.get('get_notifications_start').resolve({ data: {
     index, rows, movies: [{ id: 'film', title: 'Film from the page' }],
@@ -531,12 +546,13 @@ try {
     comments: []
   }, error: null });
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(page.innerHTML, /notifications-page-list/, 'Feed renders while profile and preferences are pending');
+  assert.match(page.innerHTML, /notifications-page-list/, 'Feed renders while viewer profile, preferences and authors are pending');
+  assert.match(page.innerHTML, /data-notification-actor-name><span[^>]*>Пользователь/);
   assert.equal((page.innerHTML.match(/data-notification-event-id=/g) || []).length, 24);
   assert.match(page.innerHTML, /Film from the page/);
   assert.match(page.innerHTML, /\/movie\/film#review-review[^]*Excerpt from the page/);
   assert.match(page.innerHTML, /Protected excerpt/);
-  assert.deepEqual(notificationReads, ['notification_preferences', 'get_notifications_start']);
+  assert.deepEqual(notificationReads, ['notification_preferences', 'get_notifications_start', 'profiles']);
   assert.match(page.innerHTML, /data-notification-filter="replies"[^>]*>\s*Ответы\s*<span>56<\/span>/);
   assert.match(page.innerHTML, /aria-busy="true"/, 'Preferences stay pending until confirmed');
   const feedHtml = page.innerHTML;
@@ -544,6 +560,11 @@ try {
   readyProfile.resolve();
   await initialization;
   assert.equal(page.innerHTML, feedHtml, 'Completing preferences must preserve the rendered feed');
+  readyAuthor.resolve([{ id: 'author', display_name: 'Actual author', avatar_url: 'https://example.test/author.png' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(authorSlots.get('[data-notification-actor-name]').innerHTML, /\/user\/author[^]*Actual author/);
+  assert.match(authorSlots.get('[data-notification-actor-avatar]').innerHTML, /https:\/\/example\.test\/author\.png/);
+  assert.equal(page.innerHTML, feedHtml, 'Resolving authors must preserve the feed DOM');
 
   const warmReads = [];
   const warmPreferencesTabs = [];
@@ -675,7 +696,7 @@ try {
   const itemsSource = (await readFile(new URL('../notifications-page.js', import.meta.url), 'utf8'))
     .replace('export function createNotificationsPageController', 'function createNotificationsPageController')
     .replace('    initNotificationsPage,',
-      '    readItemsForTest: ids => fetchNotificationItems(viewer, ids),\n    readStartForTest: () => fetchNotificationsStart(viewer, true),\n    hydrateNotificationActors,\n    initNotificationsPage,');
+      '    readItemsForTest: ids => fetchNotificationItems(viewer, ids),\n    readStartForTest: () => fetchNotificationsStart(viewer, true),\n    readAuthorsForTest: ids => fetchNotificationActors(viewer, ids),\n    initNotificationsPage,');
   const itemsSandbox = vm.createContext({ caches: globalThis.caches, Response });
   vm.runInContext(itemsSource, itemsSandbox);
   const itemReads = [];
@@ -750,16 +771,16 @@ try {
   const secondProfileData = notificationProfileData();
   const firstAuthorTab = notificationItemTab('viewer', firstProfileData);
   const secondAuthorTab = notificationItemTab('viewer', secondProfileData);
-  const notificationRows = [{ actorId: 'public-author' }];
-  const hydrated = await Promise.all([firstAuthorTab.hydrateNotificationActors(notificationRows),
-    secondAuthorTab.hydrateNotificationActors(notificationRows)]);
+  const authorIds = ['public-author'];
+  const hydrated = await Promise.all([firstAuthorTab.readAuthorsForTest(authorIds),
+    secondAuthorTab.readAuthorsForTest(authorIds)]);
   assert.deepEqual(authorReads, ['public-author']);
-  assert(hydrated.every(([item]) => item.actor.display_name === 'Author' &&
-    item.actor.avatar_url === 'https://example.test/author.png'));
+  assert(hydrated.every(([actor]) => actor.display_name === 'Author' &&
+    actor.avatar_url === 'https://example.test/author.png'));
   secondProfileData.cachePublicProfileRows([{ id: 'public-author', display_name: 'Current author' }]);
-  const [updated] = await secondAuthorTab.hydrateNotificationActors(notificationRows);
-  assert.equal(updated.actor.display_name, 'Current author', 'A shared response never replaces the tab’s profile cache');
-  await notificationItemTab('another-viewer', notificationProfileData()).hydrateNotificationActors(notificationRows);
+  const [updated] = await secondAuthorTab.readAuthorsForTest(authorIds);
+  assert.equal(updated.display_name, 'Current author', 'A shared response never replaces the tab’s profile cache');
+  await notificationItemTab('another-viewer', notificationProfileData()).readAuthorsForTest(authorIds);
   assert.deepEqual(authorReads, ['public-author', 'public-author']);
 
   const starts = await Promise.all([
@@ -781,6 +802,7 @@ try {
 } finally {
   globalThis.document = originalDocument;
   globalThis.window = originalWindow;
+  globalThis.CSS = originalCss;
   if (originalCaches) Object.defineProperty(globalThis, 'caches', originalCaches);
   else delete globalThis.caches;
 }
