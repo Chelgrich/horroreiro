@@ -284,13 +284,13 @@ The full catalog index excludes external links. After each render, the catalog r
 
 On a new tab, the browser checks the shared public rating and review summaries after reading them from Cache Storage. The existing catalog revision response confirms each entry independently. A revision is captured before a complete paginated read, so checking it after the browser has fetched that entry confirms the read stayed within the same revision. The two queries use the public Supabase role. Cache misses keep the existing loading order for rating and review filters.
 
-`readCatalogLoadData()` checks the shared cache and starts the anonymous first-page or revision request during session restoration on a new catalog document. If the combined first-page read fails without a cached index, startup goes straight to the bounded movie query. A separate complete read supplies the index without merging unversioned ranges or publishing them to the shared cache. Applying rows, choosing posters and starting viewer-scoped reads wait for the established viewer and profile. On the catalog, the profile also unblocks rendering while follow data and editor permission checks are pending. Confirmed editor access updates the account header and mounted card actions. A restored snapshot can show its posters before those controls become visible. The same-tab path still revalidates the restored snapshot.
+`readCatalogLoadData()` checks the shared cache and starts the anonymous first-page or revision request during session restoration on a new catalog document. If the combined first-page read fails without a cached index, startup goes straight to the bounded movie query. A separate complete read supplies the index without merging unversioned ranges or publishing them to the shared cache. Catalog rendering can use the saved poster preference after the SDK restores the matching viewer. Otherwise, it waits for the profile. The live profile updates the account header, and confirmed editor access updates the mounted card actions. A restored snapshot can show its posters before those controls become visible. The same-tab path still revalidates the restored snapshot.
 
 The personal data layer reads ratings and watchlist rows in ID batches for the current catalog page. Confirmed rows and confirmed absences are reusable during navigation in the same tab. Watched filters require the complete rating collection, and watchlist filters need both full collections since a rated film is excluded from the visible watchlist. Filter counts and pagination wait for the required reads. Session snapshots retain the collection completeness flags for same-viewer restoration. Background revalidation refreshes the applicable scope.
 
 Catalog fast-return startup:
 
-- The Russian-poster preference loads gallery rows for the selected catalog page only, after filters and pagination choose its movies. New poster slots hold their dimensions until the shared gallery cache fills; completion updates poster media in place. Warm DOM retains its posters during revalidation and pending slots are excluded from snapshot capture. In-flight gallery batches share per-movie requests, and a forced reload can supersede an older batch.
+- The Russian-poster preference loads gallery rows for the selected catalog page only, after filters and pagination choose its movies. New poster slots hold their dimensions until the shared gallery cache fills. When the live preference differs from the saved one, the catalog replaces mounted images after decoding. Warm DOM retains its posters during revalidation and pending slots are excluded from snapshot capture. In-flight gallery batches share per-movie requests, and a forced reload can supersede an older batch.
 
 - `catalog-warm-start.js` can restore the saved catalog DOM before the full app starts. `index.html` reveals a styled shell with those cards or static skeletons, and reserves shared-header space until shared UI mounts. Cold desktop startup shows two rows and keeps the footer below the viewport. Mobile startup shows one row.
 - Catalog warm-start should rely on snapshot validity, not only on the explicit fast-return flag or `PerformanceNavigationTiming.type === "back_forward"`. The browser Back/Forward path is not perfectly consistent across cache-restore and reload scenarios, while a valid same-tab snapshot is the stable signal.
@@ -360,10 +360,9 @@ Planned automatic related movies are documented in `docs/AUTO_RELATED_MOVIES_PLA
 
 Next performance priorities, in order:
 
-1. Reuse the saved poster preference for the same catalog viewer while the live profile loads. Check whether it changed and preserve the mounted image until its replacement is decoded.
-2. Load ordinary catalog pages in 40-row windows with an exact total. Request the complete index when required by search, filters or sorting.
-3. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
-4. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
+1. Load ordinary catalog pages in 40-row windows with an exact total. Request the complete index when required by search, filters or sorting.
+2. Include the preferred Russian poster URL in the catalog card data. Keep complete gallery reads on detail pages.
+3. Start public catalog data loading before waiting for catalog-only interface modules. Measure the first poster and main-thread costs on mobile.
 
 Completed performance priorities:
 
@@ -376,6 +375,7 @@ Completed performance priorities:
 7. Completed. Share public rating and review summaries across catalog tabs using the existing revision check. Keep personal ratings and lists session-scoped.
 8. Completed. Fall straight back to the first 40 movies when the combined RPC times out on a cold open.
 9. Completed. Load the follow list once on `/following` and one relationship on another viewer's profile.
+10. Completed. Use the same viewer's saved poster preference during catalog startup and reconcile it after the profile loads.
 
 Earlier optimization work:
 

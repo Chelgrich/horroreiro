@@ -97,6 +97,21 @@ const oldFailure = staleError.controller.restoreSession();
 staleError.emit('SIGNED_IN', 'active'); await staleError.flush();
 failedRead.resolve({ data: null, error: Error('Old read failed') });
 assert.equal((await oldFailure).id, 'active', 'An old getSession error cannot sign out a newer viewer');
+const earlyViewer = fixture();
+const profileRead = deferred();
+const callbackOrder = [];
+earlyViewer.setSession({ data: { session: { user: { id: 'existing' }, access_token: 'session' } }, error: null });
+earlyViewer.pauseProfiles(profileRead.promise);
+const earlyRestore = earlyViewer.controller.restoreSession({ onViewerRestored(user) {
+  assert.equal(user, earlyViewer.user);
+  callbackOrder.push(user.id);
+} }).then(() => callbackOrder.push('ready'));
+await new Promise(setImmediate);
+assert.deepEqual(callbackOrder, ['existing']);
+profileRead.resolve();
+await earlyRestore;
+assert.deepEqual(callbackOrder, ['existing', 'ready']);
+
 const concurrent = fixture();
 const firstRead = deferred(), secondRead = deferred();
 concurrent.setSession(firstRead.promise); const firstRestore = concurrent.controller.restoreSession();

@@ -375,6 +375,7 @@ const MOVIE_STRUCTURED_DATA_SCRIPT_ID = 'movieStructuredData';
 const CATALOG_STRUCTURED_DATA_SCRIPT_ID = 'catalogItemListStructuredData';
 const AUTH_REQUEST_TIMEOUT_MS = 20000;
 const AUTH_PROFILE_REQUEST_TIMEOUT_MS = 15000;
+const MOVIE_POSTER_PREFERENCE_KEY = 'horroreiro_movie_poster_preference';
 const USER_PAGE_PREVIEW_LIMIT = 10;
 const CATALOG_ROUTE_PRESET_KEYS = new Set([
   'top-rated',
@@ -699,6 +700,7 @@ let catalogDataVersion = 0;
 let catalogDerivedStateCache = null;
 let lastCatalogDomRenderSignature = '';
 let initialCatalogCards = null;
+let catalogStartupPosterPreference = null;
 let catalogDomSnapshotRenderState = null;
 let localDataDependencyStamps = null;
 const catalogSessionSnapshotDataHashCache = new WeakMap();
@@ -4468,13 +4470,28 @@ function doesProfilePreferRussianPosters(profile = currentUserProfile) {
 }
 
 function shouldPreferRussianPosters() {
-  return Boolean(shouldUseAuthenticatedUi() && doesProfilePreferRussianPosters());
+  return Boolean(shouldUseAuthenticatedUi() && (
+    currentUserProfile ? doesProfilePreferRussianPosters() : catalogStartupPosterPreference
+  ));
+}
+
+function readSavedMoviePosterPreference(userId) {
+  if (!userId) return null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(MOVIE_POSTER_PREFERENCE_KEY));
+    if (saved?.userId === userId && typeof saved.preferRussianPosters === 'boolean') {
+      return saved.preferRussianPosters;
+    }
+  } catch {
+    // The catalog can wait for the live profile when local storage is unavailable.
+  }
+  return null;
 }
 
 function rememberMoviePosterPreference() {
   if (!currentUser?.id || !currentUserProfile) return;
   try {
-    localStorage.setItem('horroreiro_movie_poster_preference', JSON.stringify({
+    localStorage.setItem(MOVIE_POSTER_PREFERENCE_KEY, JSON.stringify({
       userId: currentUser.id,
       preferRussianPosters: doesProfilePreferRussianPosters()
     }));
@@ -12829,8 +12846,8 @@ async function deleteMovie(movieId, movieTitle) {
   }
 }
 
-function restoreSession() {
-  return getAuthSessionController().restoreSession();
+function restoreSession(options) {
+  return getAuthSessionController().restoreSession(options);
 }
 
 function setCurrentSessionUser(user) {
@@ -12840,6 +12857,7 @@ function setCurrentSessionUser(user) {
     profileFollowActions?.resetCurrentUserFollows();
     currentUserRole = null;
     currentUserProfile = null;
+    catalogStartupPosterPreference = null;
     isAdmin = false;
     if (isCatalogPage()) {
       catalogUserCollections = createCatalogUserCollections();
@@ -12873,6 +12891,14 @@ async function loadCurrentSessionData(isCurrent) {
   await (isCatalog ? profileReady : adminReady);
   if (!isCurrent()) return;
 
+  if (isCatalog && catalogStartupPosterPreference !== null && currentUserProfile) {
+    const savedPreference = catalogStartupPosterPreference;
+    catalogStartupPosterPreference = null;
+    if (savedPreference !== shouldPreferRussianPosters()) {
+      const mountedMovies = getRenderedCatalogMovieIds().map(getCatalogMovieById).filter(Boolean);
+      if (mountedMovies.length) void loadCatalogPagePosters(mountedMovies, { refresh: true });
+    }
+  }
   window.HorroreiroMoviePoster?.showServerPoster(shouldPreferRussianPosters());
   updateAuthUI();
   if (isCatalog) void adminReady.then(() => {
@@ -15032,15 +15058,17 @@ function createCatalogPosterOptions({ deferMissing = false } = {}) {
   };
 }
 
-async function loadCatalogPagePosters(pageMovies) {
+async function loadCatalogPagePosters(pageMovies, { refresh = false } = {}) {
   const view = {};
   catalogPosterView = view;
-  if (!shouldPreferRussianPosters()) return;
-  const missing = pageMovies.filter(movie => !moviePosterImagesLoadedByMovieId.has(String(movie.id)));
-  if (!missing.length && !container.querySelector('[data-catalog-poster-pending]')) return;
+  const preferRussianPosters = shouldPreferRussianPosters();
+  if (!preferRussianPosters && !refresh) return;
+  const missing = preferRussianPosters
+    ? pageMovies.filter(movie => !moviePosterImagesLoadedByMovieId.has(String(movie.id))) : [];
+  if (!refresh && !missing.length && !container.querySelector('[data-catalog-poster-pending]')) return;
   const { isCurrent } = getAuthSessionController().captureSession();
   if (missing.length) await ensurePreferredPosterImagesForMovies(missing);
-  if (catalogPosterView !== view || !isCurrent() || !shouldPreferRussianPosters()) return;
+  if (catalogPosterView !== view || !isCurrent() || preferRussianPosters !== shouldPreferRussianPosters()) return;
 
   const byId = new Map(pageMovies.map(movie => [String(movie.id), movie]));
   const getOptions = createCatalogPosterOptions();
@@ -15809,7 +15837,16 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   ]);
 
   const routePresetKey = getCatalogRoutePresetKey();
-  const restoreSessionPromise = restoreSession();
+  let resolveCatalogViewer;
+  const catalogViewerReady = new Promise(resolve => { resolveCatalogViewer = resolve; });
+  const restoreSessionPromise = restoreSession({
+    onViewerRestored(user) {
+      const savedPreference = readSavedMoviePosterPreference(user?.id);
+      if (savedPreference === null || !shouldUseAuthenticatedUi()) return;
+      catalogStartupPosterPreference = savedPreference;
+      resolveCatalogViewer(user);
+    }
+  });
   const initialCatalogUrlState = readCatalogUrlState();
   const hasFastReturnHint = consumeCatalogFastReturnPending();
   const shouldRestoreCatalogScrollFromSnapshot = hasFastReturnHint && hasSavedCatalogReturnPosition();
@@ -15830,7 +15867,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   const isDefaultCatalogView = !routePresetKey &&
     Object.entries(getDefaultCatalogState()).every(([key, value]) => !initialCatalogState || initialCatalogState[key] === value);
   const allowSharedCatalogCache = performance.getEntriesByType('navigation')[0]?.type !== 'reload';
-  // Read only public data here. Mount cards after the viewer and poster preference are known.
+  // Read only public data until the viewer and poster preference are known.
   const catalogLoadDataRequest = !hydratedSnapshot && !earlyDom ? readCatalogLoadData({
     catalogRevisionsRequest,
     useSharedCatalogData: allowSharedCatalogCache,
@@ -15868,7 +15905,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
     }
   }
 
-  restoredUser = await restoreSessionPromise;
+  restoredUser = await Promise.race([catalogViewerReady, restoreSessionPromise]);
   trackEmailConfirmedLoginIfNeeded();
 
   if (shouldWaitForSessionBeforeHydration) {
@@ -16036,8 +16073,7 @@ async function initCatalogPage({ onShellReady = null } = {}) {
   const canKeepEarlyDom = Boolean(
     earlyDom && !shouldSkipSnapshotForProfileActivity &&
     (earlyDom.userId || null) === activeUserId &&
-    isDataMutationStampFresh(earlyDom.dataMutationStamp) &&
-    canUseCatalogSnapshotForPosterPreference(earlyDom)
+    isDataMutationStampFresh(earlyDom.dataMutationStamp)
   );
   if (canKeepEarlyDom) bindRestoredCatalogDomState();
 

@@ -32,7 +32,7 @@ for (const result of ['allowed', 'denied', 'superseded']) {
     }
   };
   const sandbox = vm.createContext({
-    isAdmin: false, isCatalogPage: () => true,
+    isAdmin: false, isCatalogPage: () => true, catalogStartupPosterPreference: null,
     container: {
       classList: {
         remove: value => controls.delete(value),
@@ -65,6 +65,31 @@ for (const result of ['allowed', 'denied', 'superseded']) {
   assert.deepEqual(events, result === 'allowed' ? ['profile', 'admin'] : ['profile']);
   assert.equal(Boolean(actions), result === 'allowed');
   assert.equal(card.poster, poster, 'Permissions may change only the card actions');
+}
+
+for (const savedPreference of [true, false]) {
+  const updatedPosters = [];
+  const sandbox = vm.createContext({
+    isAdmin: false, isCatalogPage: () => true, container: null,
+    catalogStartupPosterPreference: savedPreference, currentUserProfile: null,
+    MOVIE_POSTER_PREFERENCE_KEY: 'poster-preference',
+    localStorage: { getItem: () => JSON.stringify({ userId: 'viewer', preferRussianPosters: savedPreference }) },
+    shouldUseAuthenticatedUi: () => true,
+    doesProfilePreferRussianPosters: () => !savedPreference,
+    loadCurrentUserProfile: async () => { sandbox.currentUserProfile = {}; return false; },
+    getRenderedCatalogMovieIds: () => ['visible'], getCatalogMovieById: id => ({ id }),
+    loadCatalogPagePosters: (movies, options) => updatedPosters.push([movies[0].id, options.refresh]),
+    window: {}, updateAuthUI() {}
+  });
+  vm.runInContext(['shouldPreferRussianPosters', 'readSavedMoviePosterPreference', 'loadCurrentSessionData']
+    .map(functionSource).join('\n'), sandbox);
+  assert.equal(sandbox.readSavedMoviePosterPreference('viewer'), savedPreference);
+  assert.equal(sandbox.readSavedMoviePosterPreference('other'), null);
+  assert.equal(sandbox.shouldPreferRussianPosters(), savedPreference);
+  await sandbox.loadCurrentSessionData(() => true);
+  assert.equal(sandbox.catalogStartupPosterPreference, null);
+  assert.equal(sandbox.shouldPreferRussianPosters(), !savedPreference);
+  assert.deepEqual(updatedPosters, [['visible', true]]);
 }
 
 const firstPage = Array.from({ length: 40 }, (_, index) => ({ id: index + 1 }));

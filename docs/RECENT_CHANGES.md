@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-04 — Start catalog posters with the viewer's saved preference
+
+- Once Supabase restores the catalog viewer, a matching saved poster preference lets the catalog render while the profile request continues. The live profile still drives the account header and permissions. If it changes the poster choice, update the mounted images and keep each visible bitmap until its replacement decodes. Unknown preferences still wait for the profile.
+
 ## 2026-12-04 — Load follows on the pages that use them
 
 - Session restoration no longer loads follow rows. `/following` reads its ordered list once. Another viewer's profile checks only its own follow relationship in parallel with profile activity. The profile button waits for that result and allows a retry if the first check fails.

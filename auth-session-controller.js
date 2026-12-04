@@ -112,7 +112,7 @@ export function createAuthSessionController(context) {
     }
   }
 
-  async function restoreSession() {
+  async function restoreSession({ onViewerRestored } = {}) {
     const version = ++generation;
     const isCurrent = () => version === generation;
     let resolveReady;
@@ -143,6 +143,7 @@ export function createAuthSessionController(context) {
         return isCurrent() ? null : waitForLatestSession();
       }
       setCurrentSessionUser(user);
+      onViewerRestored?.(user);
       await loadCurrentSessionData(isCurrent);
       return isCurrent() ? user : waitForLatestSession();
     } finally {
