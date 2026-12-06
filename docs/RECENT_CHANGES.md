@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Start director filmographies during session restoration
+
+- Director pages start the public filmography read through the stateless public client while the viewer session and profile load. The first card render still waits for the viewer's poster selection, including the gallery fallback when the payload lacks a Russian poster field.
+
 ## 2026-12-06 — Render director filmographies ahead of ratings
 
 - Director pages mount cards before loading rating aggregates or viewer activity. Background reads use only filmography IDs and update the mounted cards. Early rating and watchlist actions share the pending reads and continue against the same session.

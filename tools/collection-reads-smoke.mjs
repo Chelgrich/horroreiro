@@ -859,9 +859,14 @@ assert.deepEqual([...companyPageData.moviesById.values()], [film]);
 
 let directorData;
 let resolveRatings;
+let resolveDirectorSession;
+let directorSessionReady = false;
+const pendingDirectorSession = new Promise(resolve => { resolveDirectorSession = resolve; });
 const pendingRatings = new Promise(resolve => { resolveRatings = resolve; });
 const directorRatingReads = [];
 const directorRatingWrites = [];
+const directorFilmographyReads = [];
+const preparedPosters = [];
 const filmographyCard = { dataset: { movieId: film.id } };
 const directorPage = {
   querySelector: () => null,
@@ -869,12 +874,15 @@ const directorPage = {
 };
 const directorController = createDirectorPageController({
   directorPage,
-  supabaseClient: { rpc: async () => ({ data: { director: { name: 'Director' }, movies: [film] } }) },
+  supabaseClient: { rpc: async (name, args) => {
+    directorFilmographyReads.push([name, args]);
+    return { data: { director: { name: 'Director' }, movies: [film] } };
+  } },
   getAreDirectorsAvailable: () => true,
   hasWarmStartedPageDom: () => true,
   getIsAdmin: () => false,
   shouldUseAuthenticatedUi: () => false,
-  restoreSession: async () => {},
+  restoreSession: () => pendingDirectorSession,
   loadPersonPlaceholderTools: async () => {},
   trackEmailConfirmedLoginIfNeeded() {},
   captureSession: () => ({ isCurrent: () => true }),
@@ -886,13 +894,16 @@ const directorController = createDirectorPageController({
   isDirectorDeceased: () => false,
   getDirectorPlaceholderSvgHtml: () => '',
   getSortedMoviesCopy: rows => rows,
-  ensurePreferredPosterImagesForMovies: async () => {},
+  ensurePreferredPosterImagesForMovies: async movies => {
+    assert(directorSessionReady, 'Filmography poster selection must wait for the viewer preference');
+    preparedPosters.push(...movies);
+  },
   cacheCatalogMovies() {},
   setCurrentDirectorPageData: data => { directorData = data; },
   escapeHtml: String,
   createMovieCardRenderContext: () => ({}),
   getMoviePreferredPosterUrl: () => 'poster',
-  createMovieCard: () => ({ outerHTML: '<article class="movie-card">Film</article>' }),
+  createMovieCard: movie => ({ outerHTML: `<article class="movie-card"><img src="${preparedPosters.includes(movie) ? movie.russian_poster_url : 'primary'}"></article>` }),
   bindPosterFallbackImages() {},
   fetchMovieRatings: () => pendingRatings,
   fetchFilmographyRatingStats: ids => { directorRatingReads.push(ids); return pendingRatings; },
@@ -904,7 +915,15 @@ try {
   globalThis.document = {};
   const load = directorController.loadDirectorPage();
   await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(directorFilmographyReads, [['get_person_page_payload', { page_slug: 'director' }]],
+    'The public filmography request starts while the viewer session is pending');
+  assert.equal(preparedPosters.length, 0);
+  assert.equal(directorPage.innerHTML, undefined);
+  directorSessionReady = true;
+  resolveDirectorSession();
+  await new Promise(resolve => setImmediate(resolve));
   assert(directorPage.innerHTML?.includes('class="movie-card"'), 'Filmography renders before the rating response');
+  assert(directorPage.innerHTML.includes('src="russian-poster"'));
   assert.deepEqual(directorRatingReads, [[film.id]]);
   assert.deepEqual(directorData.movies, [film]);
   assert.equal(directorRatingWrites.length, 0);

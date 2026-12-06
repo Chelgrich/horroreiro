@@ -202,7 +202,6 @@ export function createDirectorPageController(context = {}) {
       .map(row => moviesById.get(String(row.movie_id || '')))
       .filter(Boolean);
 
-    await ensurePreferredPosterImagesForMovies(orderedMovies);
     return getSortedMoviesCopy(orderedMovies, 'default');
   }
 
@@ -282,9 +281,6 @@ export function createDirectorPageController(context = {}) {
       return Boolean(matchedName);
     });
 
-    await ensurePreferredPosterImagesForMovies(matchingMovies);
-    cacheCatalogMovies(matchingMovies);
-
     return {
       nameRu: matchedNameRu || normalizedNameRu,
       movies: getSortedMoviesCopy(matchingMovies, 'default')
@@ -337,9 +333,6 @@ export function createDirectorPageController(context = {}) {
 
     const director = normalizeDirectorRow(data.director);
     const movies = getSortedMoviesCopy(Array.isArray(data.movies) ? data.movies : [], 'default');
-
-    await ensurePreferredPosterImagesForMovies(movies);
-    cacheCatalogMovies(movies);
 
     return {
       director,
@@ -729,19 +722,14 @@ export function createDirectorPageController(context = {}) {
     }
 
     try {
-      try {
-        await Promise.all([
-          restoreSession(),
-          loadPersonPlaceholderTools()
-        ]);
-        trackEmailConfirmedLoginIfNeeded();
-      } catch (authError) {
-        console.error('Ошибка восстановления сессии на странице режиссёра:', authError);
-      }
-
+      const sessionReady = restoreSession()
+        .then(trackEmailConfirmedLoginIfNeeded)
+        .catch(error => console.error('Ошибка восстановления сессии на странице режиссёра:', error));
+      const placeholderReady = loadPersonPlaceholderTools()
+        .catch(error => console.error('Не удалось загрузить заглушку портрета режиссёра:', error));
+      const [data] = await Promise.all([fetchDirectorPageData(slug), sessionReady, placeholderReady]);
       const { isCurrent: isSessionCurrent } = captureSession();
       const isCurrent = () => loadId === pageLoadId && isSessionCurrent();
-      const data = await fetchDirectorPageData(slug);
       if (!isCurrent()) return;
 
       if (!areDirectorsAvailable()) {
@@ -753,6 +741,10 @@ export function createDirectorPageController(context = {}) {
         renderDirectorPageNotFound();
         return;
       }
+
+      await ensurePreferredPosterImagesForMovies(data.movies);
+      if (!isCurrent()) return;
+      cacheCatalogMovies(data.movies);
 
       const movieIds = [...new Set(data.movies.map(movie => String(movie.id)))];
       const load = { ids: new Set(movieIds), pending: movieIds.length > 0, isCurrent, ready: null };

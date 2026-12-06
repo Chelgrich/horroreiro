@@ -1039,7 +1039,7 @@ async function fetchSimilarCardMoviesByIds(movieIds = []) {
   return movies;
 }
 
-async function fetchMoviesByIdsWithSelect(movieIds = [], selectQuery = MOVIE_CATALOG_SELECT) {
+async function fetchMoviesByIdsWithSelect(movieIds = [], selectQuery = MOVIE_CATALOG_SELECT, client = supabaseClient) {
   const normalizedMovieIds = normalizeManualSimilarMovieIds(movieIds);
 
   if (!normalizedMovieIds.length) {
@@ -1057,7 +1057,7 @@ async function fetchMoviesByIdsWithSelect(movieIds = [], selectQuery = MOVIE_CAT
 
   const { data, error } = await runMovieSelectWithOptionalColumns(
     currentSelectQuery => fetchSupabaseIdBatches(missingMovieIds, ids => {
-      let query = supabaseClient
+      let query = client
         .from('movies')
         .select(currentSelectQuery)
         .in('id', ids)
@@ -1269,9 +1269,10 @@ function handleEditorPageClick(event) {
 }
 
 function getDirectorPageControllerContext() {
+  const publicClient = getPublicCatalogClient();
   return {
     directorPage,
-    supabaseClient,
+    supabaseClient: publicClient,
     directorStorageRenderPath: DIRECTOR_STORAGE_RENDER_PATH,
     directorImagePreset: DIRECTOR_IMAGE_PRESET,
     posterImageMinQuality: POSTER_IMAGE_MIN_QUALITY,
@@ -1304,7 +1305,7 @@ function getDirectorPageControllerContext() {
     isDirectorDeceased,
     getDirectorPlaceholderSvgHtml,
     extractDirectorStoragePath,
-    fetchMoviesByIdsWithSelect,
+    fetchMoviesByIdsWithSelect: (ids, select) => fetchMoviesByIdsWithSelect(ids, select, publicClient),
     ensurePreferredPosterImagesForMovies,
     getSortedMoviesCopy,
     cacheCatalogMovies,
