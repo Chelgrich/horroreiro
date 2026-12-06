@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Report partial auto-related sync in the editor
+
+- The editor uses the returned provider statuses for single, pair and batch sync messages. A partial result identifies failed providers for a single movie and is counted separately in a batch. Successful providers still save their results; cached results from failed providers remain available for scoring.
+
 ## 2026-12-06 — Keep auto-related provider credentials during production releases
 
 - The Yandex release script passes the server-only TMDb and Trakt values into each revision and reuses the previous revision's values when they are absent locally. The admin endpoint returns 503 when neither provider is configured, before reading or updating recommendation state.

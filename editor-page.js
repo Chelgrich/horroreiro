@@ -1091,17 +1091,33 @@ export function createEditorPageController(context = {}) {
 
     try {
       const result = await syncAdminAutoRelatedMovie(normalizedMovieId);
+      const providers = result?.providers || [];
+      const failedProviders = providers.filter(provider => provider.status !== 'success');
+      const hasSuccess = providers.some(provider => provider.status === 'success');
+      const outcome = hasSuccess ? (failedProviders.length ? 'partial' : 'success') : 'error';
 
       syncingAutoRelatedMovieIds.delete(normalizedMovieId);
       if (notify) {
-        showAppMessage('Автопохожие синхронизированы.', 'success', true);
+        const failures = failedProviders.map(provider => {
+          const label = getEditorAutoRelatedProviderLabel(provider.provider);
+          return provider.statusCode ? `${label} (HTTP ${provider.statusCode})` : label;
+        }).join(', ');
+
+        if (outcome === 'success') {
+          showAppMessage('Автопохожие синхронизированы.', 'success', true);
+        } else if (outcome === 'partial') {
+          showAppMessage(`Автопохожие синхронизированы частично. Ошибка: ${failures}. Рекомендации сохранены.`, 'info', true);
+        } else {
+          const details = failures ? ` Ошибка: ${failures}.` : '';
+          showAppMessage(`Не удалось синхронизировать автопохожие.${details}`, 'error', true);
+        }
       }
 
       if (refresh) {
         await loadEditorPage();
       }
 
-      return result;
+      return outcome;
     } catch (error) {
       console.error('Ошибка синхронизации автопохожих:', error);
       if (notify) {
@@ -1144,20 +1160,25 @@ export function createEditorPageController(context = {}) {
     }
 
     let successCount = 0;
+    let partialCount = 0;
 
     try {
       for (const movieId of normalizedMovieIds) {
-        const result = await syncEditorAutoRelatedMovie(movieId, {
+        const outcome = await syncEditorAutoRelatedMovie(movieId, {
           notify: false,
           refresh: false
         });
 
-        if (result) {
+        if (outcome === 'success') {
           successCount += 1;
+        } else if (outcome === 'partial') {
+          partialCount += 1;
         }
       }
 
-      showAppMessage(`${completeMessage}: ${successCount} из ${normalizedMovieIds.length}.`, successCount ? 'success' : 'error', true);
+      const errorCount = normalizedMovieIds.length - successCount - partialCount;
+      const type = errorCount === normalizedMovieIds.length ? 'error' : errorCount || partialCount ? 'info' : 'success';
+      showAppMessage(`${completeMessage}. Полностью — ${successCount} из ${normalizedMovieIds.length}, частично — ${partialCount}, ошибки — ${errorCount}.`, type, true);
       isSyncingAutoRelatedBatch = false;
       await loadEditorPage();
     } finally {

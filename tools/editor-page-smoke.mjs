@@ -8,6 +8,12 @@ globalThis.document = { title: '' };
 const diagnostics = [];
 const frames = [];
 const paintTasks = [];
+const syncMessages = [];
+const syncResults = new Map([
+  ['healthy', [{ provider: 'tmdb_recommendations', status: 'success' }, { provider: 'trakt_related', status: 'success' }]],
+  ['partial', [{ provider: 'tmdb_recommendations', status: 'success' }, { provider: 'trakt_related', status: 'error', statusCode: 503 }]],
+  ['failed', [{ provider: 'tmdb_recommendations', status: 'error' }, { provider: 'trakt_related', status: 'error' }]]
+]);
 globalThis.requestAnimationFrame = callback => frames.push(callback);
 globalThis.window = { setTimeout: callback => paintTasks.push(callback) };
 let user = { id: 'editor' };
@@ -18,6 +24,7 @@ const slot = { outerHTML: '' };
 const diagnosticsBlock = { open: false };
 const diagnosticsToggle = { parentElement: diagnosticsBlock, addEventListener(_name, listener) { this.click = listener; } };
 const editorPage = {
+  contains: () => true,
   set innerHTML(html) {
     this.html = html;
     diagnosticsBlock.open = html.includes('data-editor-diagnostics open');
@@ -44,6 +51,8 @@ const controller = createEditorPageController({
   fetchAdminCompletenessMovieRows: async () => movieRows,
   fetchAdminMoviePosterImageRows: async () => [],
   fetchAdminAutoRelatedDiagnostics: () => new Promise((resolve, reject) => diagnostics.push({ resolve, reject })),
+  syncAdminAutoRelatedMovie: async movieId => ({ providers: syncResults.get(movieId) }),
+  showAppMessage: (text, type) => syncMessages.push({ text, type }),
   groupRowsByMovieId: () => new Map()
 });
 
@@ -117,6 +126,24 @@ await warmLoad;
 await setImmediate();
 assert.match(editorPage.html, /data-editor-diagnostics open/);
 assert.match(slot.outerHTML, /0\/3/);
+
+async function clickSync(dataset) {
+  assert(controller.handleEditorPageClick({ target: { closest: () => ({ dataset }) }, preventDefault() {} }));
+  await setImmediate();
+  return syncMessages.pop();
+}
+
+const partialSync = await clickSync({ editorAction: 'auto-related-sync', movieId: 'partial' });
+assert.equal(partialSync.type, 'info');
+assert.match(partialSync.text, /частично/i);
+assert.match(partialSync.text, /Trakt \(HTTP 503\)/);
+assert.match(partialSync.text, /Рекомендации сохранены/);
+assert.equal((await clickSync({ editorAction: 'auto-related-sync', movieId: 'healthy' })).type, 'success');
+assert.equal((await clickSync({ editorAction: 'auto-related-sync', movieId: 'failed' })).type, 'error');
+
+const pairSync = await clickSync({ editorAction: 'auto-related-sync-pair', sourceMovieId: 'healthy', targetMovieId: 'partial' });
+assert.equal(pairSync.type, 'info');
+assert.match(pairSync.text, /1 из 2.*частично — 1.*ошибки — 0/i);
 
 const elements = new Map();
 function element(id) {

@@ -638,6 +638,38 @@ async function checkSingleMovieSyncRunner() {
   assert.equal(calls.filter(call => call.type === 'related')[1].relatedRows[0].related_movie_id, 'source-movie');
   assert.equal(calls.find(call => call.type === 'sync-state').row.movie_id, 'source-movie');
   assert.equal(writeResult.touchedMaterializedRows.length, 1);
+
+  calls.length = 0;
+  const partialResult = await syncOneAutoRelatedMovie({
+    adapter: {
+      ...adapter,
+      async fetchRecommendationEvidenceForMovie(movieId) {
+        if (movieId !== 'source-movie') return adapter.fetchRecommendationEvidenceForMovie(movieId);
+        return [{
+          provider: 'trakt_related', provider_rank: 1,
+          source_movie_id: movieId, target_movie_id: 'previous-trakt-target'
+        }];
+      }
+    },
+    config: readAutoRelatedConfig({ AUTO_RELATED_MOVIES: 'true' }),
+    providers: [providers[0], {
+      name: 'trakt_related',
+      async getRecommendations() {
+        throw Object.assign(new Error('Provider unavailable'), { status: 503 });
+      }
+    }],
+    slug: 'source-slug',
+    write: true
+  });
+
+  assert.deepEqual(partialResult.providers.map(provider => provider.status), ['success', 'error']);
+  assert.equal(partialResult.providers[1].statusCode, 503);
+  const replacementCalls = calls.filter(call => call.type === 'replace');
+  assert.equal(replacementCalls.length, 1);
+  assert.equal(replacementCalls[0].provider, 'tmdb_recommendations');
+  assert.equal(replacementCalls[0].evidenceRows[0].target_movie_id, 'target-movie');
+  assert.deepEqual(new Set(partialResult.savedRelatedRows.map(row => row.related_movie_id)),
+    new Set(['target-movie', 'previous-trakt-target']));
 }
 
 async function checkBatchSyncRunner() {
