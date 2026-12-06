@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Restore filmography cards on direct visits
+
+- The shared movie card loader loads its search dependency in parallel with the card module. Catalog, company and person pages can render cards regardless of which page opens first.
+
 ## 2026-12-04 — Show notification cards before loading their authors
 
 - The first page, pagination and live updates render cards as soon as their feed data is ready. Public author profiles load in the background through the existing same-viewer cache. Names and avatars then update in place in reserved slots, including after a warm return. Movie digests still use the viewer’s poster preference.

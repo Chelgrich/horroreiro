@@ -296,6 +296,23 @@ eligibility.sessionStorage.getItem = () => '{"version":9}';
 assert.equal(eligibility.canPrefetchCatalogFirstPage(), false);
 
 const appSource = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+const cardsStartup = vm.createContext({
+  catalogCardControllerPromise: null,
+  catalogCardController: null,
+  getLazyFeatureModuleUrl: file => file,
+  importModule: async () => ({ createCatalogCardController }),
+  async loadMovieSearchTools() {
+    await new Promise(setImmediate);
+    cardsStartup.movieSearch = createMovieSearch;
+  },
+  getCatalogCardControllerContext: () => ({ getCatalogSearch: query => cardsStartup.movieSearch(query) })
+});
+const loadCardsStart = appSource.indexOf('function loadCatalogCardController(');
+vm.runInContext(appSource.slice(loadCardsStart, appSource.indexOf('\n}', loadCardsStart) + 2)
+  .replace('import(', 'importModule('), cardsStartup);
+const filmographyCards = await cardsStartup.loadCatalogCardController();
+assert.equal(filmographyCards.createMovieCardRenderContext('').match(insidious), null,
+  'A direct filmography load has the card search dependency');
 const detailRequests = [];
 const documentMovie = { id: 'public-id', slug: 'public-slug', title: 'From HTML' };
 const detailScope = vm.createContext({

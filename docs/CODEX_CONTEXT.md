@@ -262,7 +262,7 @@ Profile ranking note:
 
 `letterboxd-import.js` is lazy-loaded only when importing Letterboxd ratings.
 
-`catalog-cards.js` is lazy-loaded on catalog pages and person/director pages. It owns catalog movie card DOM/HTML rendering: rating summary, current-user rating controls, poster/watchlist/watched overlay HTML, highlighted title/meta fields, profile-rating badges, and admin card action buttons. `app.js` keeps catalog data/state, skeleton/empty-state rendering, external-link precomputed metadata, poster image transform helpers, event handlers, and card rerender/DOM replacement bridges.
+`catalog-cards.js` is lazy-loaded on catalog, company and person/director pages. The shared movie card loader waits for the search module needed by the render context and text highlighting. The card controller owns catalog movie card DOM/HTML rendering: rating summary, current-user rating controls, poster/watchlist/watched overlay HTML, highlighted title/meta fields, profile-rating badges, and admin card action buttons. `app.js` keeps catalog data/state, skeleton/empty-state rendering, external-link precomputed metadata, poster image transform helpers, event handlers, and card rerender/DOM replacement bridges.
 
 `catalog-render.js` is lazy-loaded only on catalog pages and owns list/month DOM fragment creation, year titles, month section controls, month-local release/rating sorting, and catalog DOM render signatures. `app.js` keeps the high-level `renderMovies()` bridge: active chips, quick presets, pagination, empty state, priority-poster budgeting, structured data, DOM replacement, and snapshot persistence.
 

@@ -8169,8 +8169,11 @@ function getCatalogCardControllerContext() {
 
 function loadCatalogCardController() {
   if (!catalogCardControllerPromise) {
-    catalogCardControllerPromise = import(getLazyFeatureModuleUrl('catalog-cards.js'))
-      .then(module => {
+    catalogCardControllerPromise = Promise.all([
+      import(getLazyFeatureModuleUrl('catalog-cards.js')),
+      loadMovieSearchTools()
+    ])
+      .then(([module]) => {
         catalogCardController = module.createCatalogCardController(getCatalogCardControllerContext());
         return catalogCardController;
       })
@@ -16117,7 +16120,6 @@ async function initCatalogPage({ onShellReady = null, catalogFirstPageRequest = 
     loadCatalogCardController(),
     loadCatalogRenderController(),
     loadCatalogFilterTools(),
-    loadMovieSearchTools(),
     loadCatalogPaginationTools()
   ]);
   const { routePresetKey, shouldRestoreCatalogScrollFromSnapshot, shouldSkipSnapshotForProfileActivity, hydratedSnapshot,
