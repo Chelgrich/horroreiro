@@ -1299,7 +1299,7 @@ export function createUserPageController(context = {}) {
     }
   }
 
-  async function loadUserPage({ useCache = true } = {}) {
+  async function loadUserPage({ useCache = true, profileStartup = null } = {}) {
     const handle = getUserPageRouteHandle();
     const viewerId = String(getCurrentUser()?.id || '');
     const loadVersion = ++pageLoadVersion;
@@ -1325,8 +1325,11 @@ export function createUserPageController(context = {}) {
       }
 
       const hintedProfileId = useCache ? getUserPageServerProfileId(handle) : null;
-      const earlyPreview = hintedProfileId && requestUserPageActivityPreview(hintedProfileId).catch(() => null);
-      const profile = await fetchPublicUserProfileByHandle(handle);
+      const usePrefetch = !viewerId && hintedProfileId && profileStartup?.handle === handle && profileStartup.profileId === hintedProfileId;
+      const earlyPreview = usePrefetch
+        ? profileStartup.activity.then(data => data ? { data } : null)
+        : hintedProfileId && requestUserPageActivityPreview(hintedProfileId).catch(() => null);
+      const profile = await fetchPublicUserProfileByHandle(handle, usePrefetch ? profileStartup.identity : null);
       if (!canRenderProfile()) return;
 
       if (!profile) {
@@ -1348,7 +1351,7 @@ export function createUserPageController(context = {}) {
     }
   }
 
-  async function initUserPage() {
+  async function initUserPage({ profileStartup = null } = {}) {
     bindUserPageEvents();
     if (!hasWarmStartedPageDom()) renderUserPageLoading();
     await restoreSession();
@@ -1365,7 +1368,7 @@ export function createUserPageController(context = {}) {
     });
 
     try {
-      await loadUserPage();
+      await loadUserPage({ profileStartup });
     } catch (error) {
       console.error('Ошибка загрузки страницы пользователя:', error);
       renderUserPageUnavailable('Не удалось загрузить профиль. Обновите страницу.');

@@ -301,6 +301,39 @@ eligibility.localStorage.getItem = () => null;
 eligibility.sessionStorage.getItem = () => '{"version":9}';
 assert.equal(eligibility.canPrefetchCatalogFirstPage(), false);
 
+const profilePreloads = [];
+const profileId = '00000000-0000-0000-0000-000000000001';
+const profileConfig = { SUPABASE_URL: 'https://public.supabase.co', SUPABASE_ANON_KEY: 'public-fixture-key' };
+const profileRecord = { id: profileId, default_display_name: 'profile001' };
+const profileLoader = vm.createContext({
+  window: { location: new URL('https://fixture.test/user/profile001') },
+  document: { querySelector: () => ({ content: profileId, dataset: { profileHandle: 'profile001' } }) },
+  localStorage: { getItem: () => null }, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+  async fetch(url, { credentials }) {
+    assert.equal(credentials, 'omit');
+    profilePreloads.push(url);
+    return { ok: true, json: async () => url.includes('/profiles?') ? [profileRecord] : { movies: [] } };
+  }
+});
+for (const name of ['prefetchPublicRead', 'prefetchProfileStartup']) {
+  const start = loader.indexOf(`  function ${name}(`);
+  vm.runInContext(loader.slice(start, loader.indexOf('\n  function ', start + 1)), profileLoader);
+}
+const earlyProfile = profileLoader.prefetchProfileStartup(profileConfig);
+assert.equal(earlyProfile.profileId, profileId);
+assert.equal(profilePreloads.length, 2);
+assert.equal(await earlyProfile.identity, profileRecord);
+assert.deepEqual(await earlyProfile.activity, { movies: [] });
+profileLoader.window.__HORROREIRO_PAGE_WARM_START__ = {};
+assert.equal(profileLoader.prefetchProfileStartup(profileConfig), null);
+delete profileLoader.window.__HORROREIRO_PAGE_WARM_START__;
+profileLoader.localStorage.getItem = key => key === 'sb-public-auth-token' ? 'viewer-session' : null;
+assert.equal(profileLoader.prefetchProfileStartup(profileConfig), null);
+profileLoader.localStorage.getItem = () => null;
+profileLoader.window.location = new URL('https://fixture.test/user/different');
+assert.equal(profileLoader.prefetchProfileStartup(profileConfig), null);
+assert.equal(profilePreloads.length, 2, 'Warm returns, signed-in visitors and mismatched routes skip the guest reads');
+
 const appSource = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const cardsStartup = vm.createContext({
   catalogCardControllerPromise: null,

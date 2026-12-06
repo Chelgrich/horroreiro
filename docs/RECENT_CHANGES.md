@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Start public profile reads during interface loading
+
+- On a cold guest visit to a verified `/user/<handle>` route, the loader starts the public identity and activity preview reads when configuration arrives. The controller reuses the promises only for the matching profile and falls back to its normal reads if a prefetch fails. Warm snapshots and signed-in visits skip these guest requests.
+
 ## 2026-12-06 — Start director filmographies during session restoration
 
 - Director pages start the public filmography read through the stateless public client while the viewer session and profile load. The first card render still waits for the viewer's poster selection, including the gallery fallback when the payload lacks a Russian poster field.

@@ -135,7 +135,7 @@ export function createProfileDataActions(context = {}) {
     );
   }
 
-  async function fetchPublicProfileByHandle(handle) {
+  async function fetchPublicProfileByHandle(handle, earlyIdentity) {
     const client = requireSupabaseClient();
     const normalizedHandle = String(handle || '').trim();
 
@@ -146,7 +146,9 @@ export function createProfileDataActions(context = {}) {
     const cached = profilesById.get(profileIdsByHandle.get(normalizedHandle));
     if (cached) return cached;
 
-    const profile = await runProfileSelectWithOptionalAvatar(
+    const earlyProfile = earlyIdentity ? await earlyIdentity : null;
+    const hasEarlyProfile = earlyProfile?.id && earlyProfile.default_display_name === normalizedHandle;
+    const profile = hasEarlyProfile ? earlyProfile : await runProfileSelectWithOptionalAvatar(
       selectColumns => client
         .from('profiles')
         .select(selectColumns)

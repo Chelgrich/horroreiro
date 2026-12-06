@@ -294,6 +294,33 @@ try {
     assert.deepEqual(previewIds, scenario === 'same' ? earlyIds : [...earlyIds, currentProfileId]);
     assert(page.innerHTML.includes(currentProfileId) && !page.innerHTML.includes(oldProfileId));
   }
+
+  viewer = null;
+  for (const activitySucceeded of [true, false]) {
+    const handle = `preloaded-${activitySucceeded}`;
+    window.location.pathname = `/user/${handle}`;
+    document.querySelector = selector => selector === 'meta[name="app-profile-id"]'
+      ? { content: currentProfileId, dataset: { profileHandle: handle } }
+      : title;
+    const identity = Promise.resolve({ ...profile, id: currentProfileId, default_display_name: handle });
+    let duplicateReads = 0;
+    const preloadedPage = createUserPageController({ ...context,
+      fetchPublicUserProfileByHandle: (_handle, prefetch) => {
+        assert.equal(prefetch, identity);
+        return prefetch;
+      },
+      supabaseClient: { rpc: async rpc => {
+        if (rpc === 'get_profile_activity_preview') duplicateReads++;
+        return context.supabaseClient.rpc(rpc);
+      } }
+    });
+    await preloadedPage.initUserPage({ profileStartup: {
+      handle, profileId: currentProfileId, identity,
+      activity: Promise.resolve(activitySucceeded ? preview : null)
+    } });
+    assert.equal(duplicateReads, activitySucceeded ? 0 : 1, 'Only a failed early activity read may be repeated');
+    assert.match(page.innerHTML, new RegExp(handle));
+  }
   document.querySelector = () => title;
 
   globalThis.window.location.pathname = '/user/offline';

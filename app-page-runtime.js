@@ -8,8 +8,8 @@
       }
     },
     user: {
-      run(app) {
-        return app.initUserPage();
+      run(app, runtimeOptions) {
+        return app.initUserPage(runtimeOptions);
       }
     },
     following: {
@@ -60,7 +60,7 @@
     return String(document.body?.dataset?.appPage || '').trim();
   }
 
-  async function run(app, { onShellReady = null, catalogFirstPageRequest = null } = {}) {
+  async function run(app, { onShellReady = null, catalogFirstPageRequest = null, profileStartup = null } = {}) {
     if (!app || typeof app.initSharedApp !== 'function') {
       throw new Error('Horroreiro app runtime is unavailable.');
     }
@@ -90,7 +90,8 @@
 
     const pageRunResult = pageModule.run(app, {
       onShellReady: signalShellReady,
-      catalogFirstPageRequest
+      catalogFirstPageRequest,
+      profileStartup
     });
 
     if (!pageModule.defersShellReady) {

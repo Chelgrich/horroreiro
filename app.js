@@ -15981,8 +15981,8 @@ async function fetchUserPageActivityRanks(profileId) {
   }
 }
 
-async function fetchPublicUserProfileByHandle(handle) {
-  return (await loadProfileDataActions()).fetchPublicProfileByHandle(handle);
+async function fetchPublicUserProfileByHandle(handle, earlyIdentity) {
+  return (await loadProfileDataActions()).fetchPublicProfileByHandle(handle, earlyIdentity);
 }
 
 async function fetchPublicProfilesByIds(profileIds = [], options) {
@@ -16581,12 +16581,12 @@ function invalidateUserPageDataCache() {
   }
 }
 
-async function initUserPage() {
+async function initUserPage(options) {
   beginSecondaryPageWarmStartHydration();
 
   try {
     const controller = await loadUserPageController();
-    await controller.initUserPage();
+    await controller.initUserPage(options);
     persistCurrentSecondaryPageDomSnapshot();
   } finally {
     endSecondaryPageWarmStartHydration();
