@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Preload profile data actions from hosted profile HTML
+
+- Hosted profile HTML preloads the versioned `profile-data-actions.js` alongside `user-page.js`. Profile reads reuse the existing lazy import URL so public cards can consume prefetched data without waiting for a late module download.
+
 ## 2026-12-06 — Preload the profile page module from hosted HTML
 
 - The hosted profile shell announces the current release's `user-page.js` with `modulepreload` alongside the common scripts. The profile initializer consumes the same module URL at its existing import point.

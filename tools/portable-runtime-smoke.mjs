@@ -91,17 +91,21 @@ for (const path of ['/notifications', '/notifications.html']) {
   assert(position !== -1 && position < html.indexOf('/boot-loader.js'), `${path}: the module preload must precede boot`);
 }
 assert(!catalogHtml.includes(notificationsPreload), 'The notifications module must stay page-specific');
-const profilePreload = '<link rel="modulepreload" href="/app-assets/portable-smoke?file=user-page.js">';
+const profileModuleFiles = ['user-page.js', 'profile-data-actions.js'];
 const profileShell = await (await fetchPortable('/user.html')).text();
-assert(profileShell.includes(profilePreload) && profileShell.indexOf(profilePreload) < profileShell.indexOf('/boot-loader.js'),
-  'The profile module must preload from the hosted shell before boot');
-assert(!catalogHtml.includes(profilePreload), 'The profile module must stay page-specific');
 const localCatalog = await runtime.handleRequest(new Request('http://localhost/'));
 assert(scriptPreloads(await localCatalog.text()).length === 0, 'Local shell must use the loader’s local asset URLs');
 const localNotifications = await runtime.handleRequest(new Request('http://localhost/notifications'));
 assert(!(await localNotifications.text()).includes(notificationsPreload), 'Local notifications keep the local module URL');
 const localProfile = await runtime.handleRequest(new Request('http://localhost/user.html'));
-assert(!(await localProfile.text()).includes(profilePreload), 'Local profiles keep the local module URL');
+const localProfileShell = await localProfile.text();
+for (const file of profileModuleFiles) {
+  const preload = `<link rel="modulepreload" href="/app-assets/portable-smoke?file=${file}">`;
+  assert(profileShell.includes(preload) && profileShell.indexOf(preload) < profileShell.indexOf('/boot-loader.js'),
+    `${file} must preload from the hosted profile shell before boot`);
+  assert(!catalogHtml.includes(preload), `${file} must stay page-specific`);
+  assert(!localProfileShell.includes(preload), `Local profiles keep the local URL for ${file}`);
+}
 
 const envResponse = await fetchPortable('/env');
 const envText = await envResponse.text();
@@ -268,8 +272,10 @@ try {
     assert(html.includes(`<meta name="app-profile-id" content="${seoUserId}" data-profile-handle="seo-user">`) === (type === 'ProfilePage'),
       'The ID and handle hint must appear only on profile pages');
     const build = html.match(/<meta name="app-build-version" content="([^"]+)">/)?.[1];
-    assert(html.includes(`<link rel="modulepreload" href="/app-assets/${build}?file=user-page.js">`) === (type === 'ProfilePage'),
-      'Only the profile route must preload the profile module at its HTML build version');
+    for (const file of profileModuleFiles) {
+      assert(html.includes(`<link rel="modulepreload" href="/app-assets/${build}?file=${file}">`) === (type === 'ProfilePage'),
+        `Only the profile route must preload ${file} at its HTML build version`);
+    }
     if (type === 'Person' || type === 'Organization') {
       assert(html.includes('class="secondary-page-skeleton ') && !html.includes('data-skeleton-field='),
         `${path}: the server skeleton must omit unavailable details`);
