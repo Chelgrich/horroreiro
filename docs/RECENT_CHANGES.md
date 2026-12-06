@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Start the first catalog read while CSS loads
+
+- The bootstrap publishes the selected public configuration as soon as `/env` resolves or falls back. The default cold catalog starts its first-page RPC then and hands the original request to the runtime. Interface scripts still wait for CSS. Warm returns and non-default catalog routes keep their existing load paths.
+
 ## 2026-12-06 — Restore filmography cards on direct visits
 
 - The shared movie card loader loads its search dependency in parallel with the card module. Catalog, company and person pages can render cards regardless of which page opens first.

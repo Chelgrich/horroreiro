@@ -68,7 +68,7 @@ Page HTML is static shell plus shared scripts:
 
 - `boot-loader.js`
   - starts the stylesheet bundle as soon as the HTML's `app-build-version` hint is available. `/env` loads in parallel. The same-build stylesheet cache can reveal the page immediately and avoid downloading the bundle again. If `/env` selects a different build, startup waits for that build's CSS and ignores responses from the superseded stylesheet request;
-  - selects one configuration per document in `window.__APP_ENV__` for runtime and warm-start validation. A hosted `/env` timeout or network failure uses the document build hint or saved build marker with fallback credentials. A late response cannot change the selection in that document;
+  - selects one configuration per document in `window.__APP_ENV__` for runtime and warm-start validation. `__APP_CONFIG_READY__` resolves when that configuration is selected, while `__ENV_READY__` also waits for CSS. A hosted `/env` timeout or network failure uses the document build hint or saved build marker with fallback credentials. A late response cannot change the selection in that document;
   - loads versioned `styles.css`;
   - loads page-specific CSS such as `catalog-page.css`, `movie-page.css`, shared `secondary-pages.css`, and secondary page-only CSS before app startup when the current shell needs it;
   - caches successfully loaded same-build page stylesheet bundles in `sessionStorage` and injects that cached CSS on later same-tab warm returns so restored catalog/movie DOM can become visible before live CSS requests finish;
@@ -91,7 +91,7 @@ Page HTML is static shell plus shared scripts:
 - `app-script-loader.js`
   - waits for `window.__ENV_READY__`;
   - reuses the parser-discovered script preloads emitted by `addAppBuildHint` with the HTML build hint. Missing or superseded execution URLs are preloaded by the loader. The hosted notification shell also preloads its versioned page module for the later import;
-  - starts the anonymous first-page RPC on a hosted default catalog without a same-tab snapshot and passes its promise to the runtime before loading interface scripts;
+  - starts the anonymous first-page RPC on a hosted default catalog without a same-tab snapshot as soon as configuration is ready, in parallel with CSS. The runtime receives that same request after styles are ready;
   - loads `shared-layout.js`;
   - mounts shared header, auth modal, display-name modal, footer;
   - loads `custom-select.js` upfront only for the catalog page;

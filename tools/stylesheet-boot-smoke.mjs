@@ -66,6 +66,16 @@ assert.equal(cold.transfers.length, 2, 'One transfer per hosted stylesheet');
 assert.deepEqual(cold.nodes.filter(node => node.tag === 'style').map(node => node.dataset.asset), assets);
 assert(cold.sessionStorage.getItem(cacheKey), 'A cold visit fills the same-tab cache from the original bytes');
 
+const delayedStyles = Promise.withResolvers();
+const configBeforeStyles = boot({ documentBuild: 'release-a', beforeStyles: () => delayedStyles.promise });
+await configBeforeStyles.flush();
+assert(configBeforeStyles.window.__APP_CONFIG_READY__, 'Bootstrap exposes configuration independently of styles');
+assert.equal(await configBeforeStyles.window.__APP_CONFIG_READY__, configBeforeStyles.window.__APP_ENV__);
+assert(!configBeforeStyles.classes.has('app-styles-ready'));
+delayedStyles.resolve();
+await configBeforeStyles.window.__ENV_READY__;
+assert(configBeforeStyles.classes.has('app-styles-ready'));
+
 const warm = boot({ sessionStorage: cold.sessionStorage });
 assert(warm.classes.has('app-styles-ready'), 'Styles restored before the environment request settles');
 await warm.window.__ENV_READY__;

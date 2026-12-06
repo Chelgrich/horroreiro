@@ -149,11 +149,15 @@
     markAppScriptFailure(event.reason);
   });
 
-  envReadyPromise
+  const configReady = window.__APP_CONFIG_READY__ || envReadyPromise;
+  const catalogPrefetchStarted = needsCustomSelect && configReady.then(() => {
+    catalogFirstPageRequest = prefetchCatalogFirstPage(window.__APP_ENV__ || window.__ENV__);
+  });
+
+  Promise.all([envReadyPromise, catalogPrefetchStarted])
     .then(() => {
       const env = window.__APP_ENV__ || window.__ENV__;
       const buildVersion = env?.APP_BUILD_VERSION || 'dev';
-      catalogFirstPageRequest = prefetchCatalogFirstPage(env);
       preloadStartupScripts(buildVersion);
 
       const sharedLayoutPromise = loadScript('shared-layout.js', buildVersion);

@@ -216,10 +216,10 @@ const advanceLoader = () => new Promise(resolve => setImmediate(resolve));
 const layoutMethods = ['mountSharedHeader', 'mountSharedAuthModal', 'mountSharedDisplayNameModal', 'mountSharedFooter'];
 const appScriptUrl = '/app-assets/confirmed-build?file=app.js';
 const sdkScriptUrl = `/${supabaseBrowserSdk}`;
-for (const [htmlPreloads, expectedNewPreloads] of [
+for (const [htmlPreloads, expectedNewPreloads, legacyBoot = false] of [
   [[], [sdkScriptUrl, appScriptUrl]],
   [[sdkScriptUrl, appScriptUrl], []],
-  [[sdkScriptUrl, '/app-assets/other-build?file=app.js'], [appScriptUrl]]
+  [[sdkScriptUrl, '/app-assets/other-build?file=app.js'], [appScriptUrl], true]
 ]) {
   const preloads = [];
   const scripts = [];
@@ -227,10 +227,13 @@ for (const [htmlPreloads, expectedNewPreloads] of [
   let runtimeOptions;
   let releaseEnv;
   const envReady = new Promise(resolve => { releaseEnv = resolve; });
+  const configReady = Promise.withResolvers();
+  const config = { APP_BUILD_VERSION: 'confirmed-build', SUPABASE_ANON_KEY: 'public-fixture-key' };
   vm.runInNewContext(loader, {
     window: {
       __ENV_READY__: envReady,
-      __APP_ENV__: { APP_BUILD_VERSION: 'confirmed-build', SUPABASE_ANON_KEY: 'public-fixture-key' },
+      __APP_CONFIG_READY__: legacyBoot ? undefined : configReady.promise,
+      __APP_ENV__: config,
       location: new URL('https://fixture.test/'),
       addEventListener() {},
       SharedLayout: Object.fromEntries(layoutMethods.map(name => [name, () => {}])),
@@ -258,7 +261,11 @@ for (const [htmlPreloads, expectedNewPreloads] of [
     }
   });
   await advanceLoader();
-  assert.equal(scripts.length, 0, 'Execution waits for env and styles even when HTML starts downloading');
+  assert.deepEqual(startupEvents, [], 'Both startup paths wait for configuration');
+  configReady.resolve(config);
+  await advanceLoader();
+  assert.deepEqual(startupEvents, legacyBoot ? [] : ['catalog-data'], 'The public request starts while styles are pending');
+  assert.equal(scripts.length, 0, 'Interface execution still waits for styles');
   releaseEnv();
   await advanceLoader();
   assert.equal(startupEvents[0], 'catalog-data', 'The public page request starts before interface scripts');

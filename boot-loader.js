@@ -3,6 +3,8 @@
     return;
   }
 
+  let resolveAppConfig;
+  window.__APP_CONFIG_READY__ = new Promise(resolve => { resolveAppConfig = resolve; });
   window.__ENV_READY__ = new Promise(resolve => {
     const isLocalFile = window.location.protocol === 'file:';
     const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
@@ -420,6 +422,7 @@
       if (window.__APP_ENV__) return;
       window.clearTimeout(envFallbackTimer);
       window.__APP_ENV__ = env;
+      resolveAppConfig(env);
       const buildVersion = env.APP_BUILD_VERSION || 'dev';
       if (!areStylesReady || stylesheetBuildVersion !== buildVersion) startStylesheetLoad(buildVersion);
       finishEnvReady();
