@@ -764,7 +764,7 @@ async function checkStaticGuards() {
       appJs.includes('function fetchCompanyByNameKey(') &&
       appJs.includes("rpc('horroreiro_save_movie'") &&
       appJs.includes('fetchMovieCompanyRowsForRole') &&
-      appJs.includes('fetchMovieCompanyRowsForCompany') &&
+      companyPagesJs.includes('movie_companies(movie_id, role, movies(${movieSelect}))') &&
       appJs.includes('fetchMovieCompanyRowsForMovie') &&
       appJs.includes('ensureMovieCompanyItemsLoaded') &&
       appJs.includes('ensureCompanyItemsLoaded: ensureMovieCompanyItemsLoaded') &&

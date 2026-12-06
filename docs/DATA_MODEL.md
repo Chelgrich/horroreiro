@@ -317,7 +317,7 @@ Rules:
 - Matching is by normalized company name, not by role; one company can have several role sections on its detail page.
 - Remove stale `movie_companies` rows when a company value is removed from a movie.
 - Delete orphan company rows when no movie references remain.
-- Company detail pages hide `country` when empty in both the first-render skeleton and the interactive page. Role sections with no movies are hidden.
+- Company detail pages read `companies → movie_companies → movies` with the public catalog card projection in one client query. Company detail pages hide `country` when empty in both the first-render skeleton and the interactive page. Role sections with no movies are hidden.
 - Company detail pages are public read-only.
 - Company role list pages (`/production`, `/distributors`, `/russian-distributors`) and company edit actions are admin-only.
 - RLS must allow public `select` on `companies` and `movie_companies` for `anon` and `authenticated`; writes stay restricted to admins.

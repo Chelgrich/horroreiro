@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { createCompanyPagesController } from '../company-pages.js';
 import { createNotificationsPageController } from '../notifications-page.js';
 import { createProfileDataActions } from '../profile-data-actions.js';
 
@@ -806,4 +807,53 @@ try {
   if (originalCaches) Object.defineProperty(globalThis, 'caches', originalCaches);
   else delete globalThis.caches;
 }
-console.log('Collection reads smoke passed: catalog and import paging, bounded profile previews, notifications startup, failure and session isolation.');
+
+const companyReads = [];
+const film = { id: 'film', russian_poster_url: 'russian-poster' };
+const companyPage = { querySelectorAll: () => [] };
+let companyPageData;
+const companyController = createCompanyPagesController({
+  companyPage,
+  supabaseClient: { from: table => ({
+    select(columns) { companyReads.push([table, columns]); return this; },
+    eq(field, value) { assert.deepEqual([field, value], ['slug', 'company']); return this; },
+    order() { return this; },
+    async maybeSingle() {
+      return { data: { id: 'company', name: 'Company', movie_companies: [
+        { movie_id: film.id, role: 'production', movies: film },
+        { movie_id: film.id, role: 'distribution', movies: film }
+      ] }, error: null };
+    }
+  }) },
+  companyPublicSelect: 'id,name',
+  movieCatalogSelect: 'id,russian_poster_url',
+  runMovieSelectWithOptionalColumns: (read, fields) => read(fields),
+  orderMovieTaxonomy: query => query,
+  getAreCompaniesAvailable: () => true,
+  isCompaniesUnavailableError: () => false,
+  normalizeCompanyRow: row => row,
+  getCompanyDisplayName: row => row.name,
+  escapeHtml: String,
+  hasWarmStartedPageDom: () => true,
+  getIsAdmin: () => false,
+  ensurePreferredPosterImagesForMovies: async movies => assert.deepEqual(movies, [film]),
+  cacheCatalogMovies: movies => assert.deepEqual(movies, [film]),
+  setCurrentCompanyPageData: data => { companyPageData = data; },
+  bindMoviePosterLoadStates() {},
+  bindPosterFallbackImages() {},
+  persistCurrentSecondaryPageDomSnapshot() {}
+});
+try {
+  globalThis.window = { location: new URL('https://example.test/company/company') };
+  await companyController.loadCompanyPage();
+} finally {
+  globalThis.window = originalWindow;
+}
+assert.equal(companyReads.length, 1);
+assert.deepEqual(companyReads[0], ['companies', 'id,name, movie_companies(movie_id, role, movies(id,russian_poster_url))']);
+assert.deepEqual(companyPageData.relationRows, [
+  { movie_id: 'film', role: 'production' }, { movie_id: 'film', role: 'distribution' }
+]);
+assert.deepEqual([...companyPageData.moviesById.values()], [film]);
+
+console.log('Collection reads smoke passed: catalog and import paging, company filmography, bounded profile previews, notifications startup, failure and session isolation.');

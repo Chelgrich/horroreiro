@@ -1435,8 +1435,8 @@ function getCompanyPagesControllerContext() {
     fetchAdminCompanyRows,
     fetchCompanyById,
     fetchMovieCompanyRowsForRole,
-    fetchMovieCompanyRowsForCompany,
-    fetchMoviesByIdsWithSelect,
+    runMovieSelectWithOptionalColumns,
+    orderMovieTaxonomy,
     ensurePreferredPosterImagesForMovies,
     getSortedMoviesCopy,
     cacheCatalogMovies,
@@ -2922,32 +2922,6 @@ async function ensureMovieCompanyItemsLoaded(movie) {
 
   movie.movie_companies = await fetchMovieCompanyRowsForMovie(movie.id);
   return movie;
-}
-
-async function fetchMovieCompanyRowsForCompany(companyId) {
-  const normalizedCompanyId = String(companyId || '').trim();
-
-  if (!normalizedCompanyId || !areCompaniesAvailable) {
-    return [];
-  }
-
-  const { data, error } = await supabaseClient
-    .from('movie_companies')
-    .select('movie_id, company_id, role, position')
-    .eq('company_id', normalizedCompanyId)
-    .order('role', { ascending: true })
-    .order('position', { ascending: true });
-
-  if (error) {
-    if (isCompaniesUnavailableError(error)) {
-      areCompaniesAvailable = false;
-      return [];
-    }
-
-    throw error;
-  }
-
-  return data || [];
 }
 
 async function deleteOrphanCompaniesByIds(companyIds = []) {
@@ -10041,11 +10015,11 @@ function getMovieSelectByPurpose(purpose = 'catalog') {
   return MOVIE_CATALOG_LIST_SELECT;
 }
 
-function orderMovieTaxonomy(query) {
+function orderMovieTaxonomy(query, moviePath = '') {
   return query
-    .order('position', { foreignTable: 'movie_genres', ascending: true })
-    .order('position', { foreignTable: 'movie_countries', ascending: true, nullsFirst: false })
-    .order('country_id', { foreignTable: 'movie_countries', ascending: true });
+    .order('position', { foreignTable: `${moviePath}movie_genres`, ascending: true })
+    .order('position', { foreignTable: `${moviePath}movie_countries`, ascending: true, nullsFirst: false })
+    .order('country_id', { foreignTable: `${moviePath}movie_countries`, ascending: true });
 }
 
 const OPTIONAL_MOVIE_SELECT_COLUMNS = ['trailer_url', 'runtime_minutes', 'tmdb_url', 'russian_poster_url'];

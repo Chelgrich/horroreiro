@@ -32,8 +32,8 @@ export function createCompanyPagesController(context = {}) {
     fetchAdminCompanyRows,
     fetchCompanyById,
     fetchMovieCompanyRowsForRole,
-    fetchMovieCompanyRowsForCompany,
-    fetchMoviesByIdsWithSelect,
+    runMovieSelectWithOptionalColumns,
+    orderMovieTaxonomy,
     ensurePreferredPosterImagesForMovies,
     getSortedMoviesCopy,
     cacheCatalogMovies,
@@ -93,14 +93,6 @@ export function createCompanyPagesController(context = {}) {
     const querySlug = String(searchParams.get('slug') || '').trim();
 
     return pathSlug || querySlug;
-  }
-
-  function getMovieIdsFromRows(rows = []) {
-    return Array.from(new Set(
-      (Array.isArray(rows) ? rows : [])
-        .map(row => String(row?.movie_id || '').trim())
-        .filter(Boolean)
-    ));
   }
 
   function getCompanyCountLabel(count) {
@@ -289,18 +281,22 @@ export function createCompanyPagesController(context = {}) {
     }
   }
 
-  async function fetchCompanyBySlug(slug) {
+  async function fetchCompanyPageData(slug) {
     const normalizedSlug = String(slug || '').trim();
 
     if (!normalizedSlug || !areCompaniesAvailable() || !supabaseClient) {
       return null;
     }
 
-    const { data, error } = await supabaseClient
-      .from('companies')
-      .select(companyPublicSelect || '*')
-      .eq('slug', normalizedSlug)
-      .maybeSingle();
+    const { data, error } = await runMovieSelectWithOptionalColumns(movieSelect => orderMovieTaxonomy(
+      supabaseClient
+        .from('companies')
+        .select(`${companyPublicSelect}, movie_companies(movie_id, role, movies(${movieSelect}))`)
+        .eq('slug', normalizedSlug)
+        .order('role', { foreignTable: 'movie_companies' })
+        .order('position', { foreignTable: 'movie_companies' }),
+      'movie_companies.movies.'
+    ).maybeSingle(), movieCatalogSelect);
 
     if (error) {
       if (isCompaniesUnavailableError(error)) {
@@ -311,29 +307,29 @@ export function createCompanyPagesController(context = {}) {
       throw error;
     }
 
-    return normalizeCompanyRow(data);
-  }
-
-  async function loadCompanyMovies(companyId) {
-    const relationRows = await fetchMovieCompanyRowsForCompany(companyId);
-    const movieIds = getMovieIdsFromRows(relationRows);
-
-    if (movieIds.length === 0) {
-      return {
-        relationRows,
-        moviesById: new Map()
-      };
+    if (!data) {
+      return null;
     }
 
-    const movies = await fetchMoviesByIdsWithSelect(movieIds, movieCatalogSelect);
+    const { movie_companies: associations = [], ...companyFields } = data;
+    const company = normalizeCompanyRow(companyFields);
+    if (!company) {
+      return null;
+    }
+
+    const moviesById = new Map();
+    const relationRows = associations.map(({ movies: movie, ...relation }) => {
+      if (movie?.id) {
+        moviesById.set(String(movie.id), movie);
+      }
+      return relation;
+    });
+    const movies = [...moviesById.values()];
 
     await ensurePreferredPosterImagesForMovies(movies);
     cacheCatalogMovies(movies);
 
-    return {
-      relationRows,
-      moviesById: new Map(movies.map(movie => [String(movie.id), movie]))
-    };
+    return { company, relationRows, moviesById };
   }
 
   function renderCompanyPageLoading() {
@@ -480,18 +476,12 @@ export function createCompanyPagesController(context = {}) {
     }
 
     try {
-      const company = await fetchCompanyBySlug(slug);
+      const data = await fetchCompanyPageData(slug);
 
-      if (!company) {
+      if (!data) {
         renderCompanyPageNotFound();
         return;
       }
-
-      const moviesData = await loadCompanyMovies(company.id);
-      const data = {
-        company,
-        ...moviesData
-      };
 
       setCurrentPageData(data);
       renderCompanyPage(data);

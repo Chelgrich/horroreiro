@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Load company filmographies in one request
+
+- Public company pages read the company, its movie roles and complete card data together using existing relationships. A film can still appear in multiple role sections. Each section keeps the default movie sort, and the same public fields, taxonomy order and Russian poster fallback apply.
+
 ## 2026-12-06 — Retry only the failed provider after a partial auto-related sync
 
 - Editor sync requests use saved per-provider results to retry only the failed provider after a partial success. Retrying preserves the other provider's evidence and status. If the retry fails again, existing related rows remain in place. Background syncs after a movie edit still refresh all configured providers.

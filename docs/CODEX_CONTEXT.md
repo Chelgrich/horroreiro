@@ -316,7 +316,7 @@ Movie detail warm-start startup:
 
 `director-page.js` is lazy-loaded only for `/name/*` and owns public person/director page route parsing, person-page data fetching, legacy director fallback matching, page rendering, photo transforms, and the director movie grid. `directors-admin-page.js` loads only on `/directors` and owns the management list state, reads and Preact mounting. `app.js` keeps shared people helpers, movie-card helpers, the director add/edit modal, and the lazy admin bridge.
 
-`company-pages.js` is lazy-loaded only for `/production`, `/distributors`, `/russian-distributors`, and `/company/*`. It owns admin company list rendering, public company detail rendering, the admin-only company edit modal, role-section rendering, and company-page movie grids. `app.js` keeps the Supabase table helpers, movie-company sync from movie save, route URL builders, shared auth/admin state, and movie-card callbacks passed into the controller.
+`company-pages.js` is lazy-loaded only for `/production`, `/distributors`, `/russian-distributors`, and `/company/*`. It owns admin company list rendering, the public company filmography read and rendering, and the admin-only company edit modal. `app.js` keeps shared Supabase table helpers, movie-company sync from movie save, route URL builders, shared auth/admin state, and movie-card callbacks passed into the controller.
 
 `admin-actions.js` is lazy-loaded only for rare admin actions:
 
