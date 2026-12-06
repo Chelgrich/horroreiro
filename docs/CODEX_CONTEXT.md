@@ -69,6 +69,7 @@ Page HTML is static shell plus shared scripts:
 - `boot-loader.js`
   - starts the stylesheet bundle as soon as the HTML's `app-build-version` hint is available. `/env` loads in parallel. The same-build stylesheet cache can reveal the page immediately and avoid downloading the bundle again. If `/env` selects a different build, startup waits for that build's CSS and ignores responses from the superseded stylesheet request;
   - selects one configuration per document in `window.__APP_ENV__` for runtime and warm-start validation. `__APP_CONFIG_READY__` resolves when that configuration is selected, while `__ENV_READY__` also waits for CSS. A hosted `/env` timeout or network failure uses the document build hint or saved build marker with fallback credentials. A late response cannot change the selection in that document;
+  - starts the public identity and activity preview reads on a cold hosted guest profile using the ID above the boot script. The page runtime reuses those same requests. If the tab has a candidate profile snapshot, wait for the warm-start decision before reading;
   - loads versioned `styles.css`;
   - loads page-specific CSS such as `catalog-page.css`, `movie-page.css`, shared `secondary-pages.css`, and secondary page-only CSS before app startup when the current shell needs it;
   - caches successfully loaded same-build page stylesheet bundles in `sessionStorage` and injects that cached CSS on later same-tab warm returns so restored catalog/movie DOM can become visible before live CSS requests finish;

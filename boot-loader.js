@@ -418,10 +418,62 @@
       });
     }
 
+    function prepareProfileStartup(env) {
+      const { pathname, search } = window.location;
+      const hint = document.querySelector('meta[name="app-profile-id"]');
+      const handle = hint?.dataset?.profileHandle;
+      const profileId = hint?.content;
+      const key = env.SUPABASE_ANON_KEY;
+      if (!key || shouldUseLocalDevEnv || !/^[A-Za-z0-9_-]{3,80}$/.test(handle || '') ||
+          pathname.replace(/\/$/, '') !== `/user/${handle}` ||
+          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(profileId || '')) return;
+
+      try {
+        const projectRef = new URL(env.SUPABASE_URL).hostname.split('.')[0];
+        if (localStorage.getItem(`sb-${projectRef}-auth-token`)) return;
+      } catch {
+        return;
+      }
+
+      function read(url) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 2400);
+        return fetch(url, {
+          credentials: 'omit',
+          headers: { apikey: key, Authorization: `Bearer ${key}` },
+          signal: controller.signal
+        }).then(response => response.ok ? response.json() : null)
+          .catch(() => null)
+          .finally(() => window.clearTimeout(timer));
+      }
+
+      let startup;
+      function startProfileStartup() {
+        if (window.__HORROREIRO_PAGE_WARM_START__) return null;
+        if (startup) return startup;
+        const identityQuery = new URLSearchParams({ select: 'id,display_name,default_display_name,avatar_url',
+          default_display_name: `eq.${handle}`, limit: '2' });
+        startup = {
+          handle,
+          profileId,
+          identity: read(`/supabase/rest/v1/profiles?${identityQuery}`)
+            .then(rows => Array.isArray(rows) && rows.length === 1 ? rows[0] : null),
+          activity: read(`/supabase/rest/v1/rpc/get_profile_activity_preview?p_user_id=${profileId}`)
+        };
+        return startup;
+      }
+
+      window.__HORROREIRO_START_PROFILE__ = startProfileStartup;
+      // Let the warm-start script decide whether a saved view can be restored.
+      const snapshots = parseJson(getStorageValue(sessionStorage, 'horroreiro_page_dom_snapshots_v1'));
+      if (!snapshots?.[`user:${pathname}${search}`]) startProfileStartup();
+    }
+
     function applyEnvAndLoadStyles(env) {
       if (window.__APP_ENV__) return;
       window.clearTimeout(envFallbackTimer);
       window.__APP_ENV__ = env;
+      if (getCurrentAppPage() === 'user') prepareProfileStartup(env);
       resolveAppConfig(env);
       const buildVersion = env.APP_BUILD_VERSION || 'dev';
       if (!areStylesReady || stylesheetBuildVersion !== buildVersion) startStylesheetLoad(buildVersion);

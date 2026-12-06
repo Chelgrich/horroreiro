@@ -106,7 +106,7 @@ export async function getPublicPageResponse({ env, request }, pageType, identifi
   };
   let html = applyPageSeoToHtml(await response.text(), seo);
   if (pageType === 'profile' && row.id) {
-    html = html.replace('</head>', () => `  <meta name="app-profile-id" content="${escapeHtml(row.id)}" data-profile-handle="${escapeHtml(row[page.key])}">\n</head>`);
+    html = html.replace('<head>', () => `<head>\n  <meta name="app-profile-id" content="${escapeHtml(row.id)}" data-profile-handle="${escapeHtml(row[page.key])}">`);
   }
   if (page.skeletonFields) {
     const fields = page.skeletonFields(row);

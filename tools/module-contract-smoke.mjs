@@ -306,33 +306,50 @@ const profileId = '00000000-0000-0000-0000-000000000001';
 const profileConfig = { SUPABASE_URL: 'https://public.supabase.co', SUPABASE_ANON_KEY: 'public-fixture-key' };
 const profileRecord = { id: profileId, default_display_name: 'profile001' };
 const profileLoader = vm.createContext({
-  window: { location: new URL('https://fixture.test/user/profile001') },
+  window: { location: new URL('https://fixture.test/user/profile001'), setTimeout, clearTimeout },
   document: { querySelector: () => ({ content: profileId, dataset: { profileHandle: 'profile001' } }) },
-  localStorage: { getItem: () => null }, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
-  async fetch(url, { credentials }) {
+  localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null },
+  shouldUseLocalDevEnv: false, URL, URLSearchParams, AbortController,
+  parseJson: JSON.parse, getStorageValue: (storage, key) => storage.getItem(key),
+  async fetch(url, { credentials, headers }) {
     assert.equal(credentials, 'omit');
+    assert.equal(headers.apikey, 'public-fixture-key');
     profilePreloads.push(url);
     return { ok: true, json: async () => url.includes('/profiles?') ? [profileRecord] : { movies: [] } };
   }
 });
-for (const name of ['prefetchPublicRead', 'prefetchProfileStartup']) {
-  const start = loader.indexOf(`  function ${name}(`);
-  vm.runInContext(loader.slice(start, loader.indexOf('\n  function ', start + 1)), profileLoader);
-}
-const earlyProfile = profileLoader.prefetchProfileStartup(profileConfig);
+const bootSource = await readFile(new URL('../boot-loader.js', import.meta.url), 'utf8');
+const profileBootStart = bootSource.indexOf('    function prepareProfileStartup(');
+vm.runInContext(bootSource.slice(profileBootStart, bootSource.indexOf('\n    function applyEnvAndLoadStyles(', profileBootStart)),
+  profileLoader);
+profileLoader.prepareProfileStartup(profileConfig);
+assert.equal(profilePreloads.length, 2, 'The cold profile reads start in boot');
+const earlyProfile = profileLoader.window.__HORROREIRO_START_PROFILE__();
 assert.equal(earlyProfile.profileId, profileId);
-assert.equal(profilePreloads.length, 2);
+assert.equal(profileLoader.window.__HORROREIRO_START_PROFILE__(), earlyProfile, 'The page loader reuses both promises');
 assert.equal(await earlyProfile.identity, profileRecord);
 assert.deepEqual(await earlyProfile.activity, { movies: [] });
+profileLoader.sessionStorage.getItem = () => '{"user:/user/profile001":{}}';
+profileLoader.prepareProfileStartup(profileConfig);
+assert.equal(profilePreloads.length, 2, 'A saved view waits for the warm-start decision');
 profileLoader.window.__HORROREIRO_PAGE_WARM_START__ = {};
-assert.equal(profileLoader.prefetchProfileStartup(profileConfig), null);
+assert.equal(profileLoader.window.__HORROREIRO_START_PROFILE__(), null);
+assert.equal(profilePreloads.length, 2, 'Warm returns skip the guest reads');
 delete profileLoader.window.__HORROREIRO_PAGE_WARM_START__;
+const deferredProfile = profileLoader.window.__HORROREIRO_START_PROFILE__();
+assert.equal(profilePreloads.length, 4, 'An unusable snapshot lets the app start the deferred reads once');
+assert.equal(profileLoader.window.__HORROREIRO_START_PROFILE__(), deferredProfile);
+await Promise.all([deferredProfile.identity, deferredProfile.activity]);
+delete profileLoader.window.__HORROREIRO_START_PROFILE__;
+profileLoader.sessionStorage.getItem = () => null;
 profileLoader.localStorage.getItem = key => key === 'sb-public-auth-token' ? 'viewer-session' : null;
-assert.equal(profileLoader.prefetchProfileStartup(profileConfig), null);
+profileLoader.prepareProfileStartup(profileConfig);
+assert.equal(profileLoader.window.__HORROREIRO_START_PROFILE__, undefined);
 profileLoader.localStorage.getItem = () => null;
 profileLoader.window.location = new URL('https://fixture.test/user/different');
-assert.equal(profileLoader.prefetchProfileStartup(profileConfig), null);
-assert.equal(profilePreloads.length, 2, 'Warm returns, signed-in visitors and mismatched routes skip the guest reads');
+profileLoader.prepareProfileStartup(profileConfig);
+assert.equal(profileLoader.window.__HORROREIRO_START_PROFILE__, undefined);
+assert.equal(profilePreloads.length, 4, 'Signed-in visitors and mismatched routes skip the guest reads');
 
 const appSource = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const cardsStartup = vm.createContext({

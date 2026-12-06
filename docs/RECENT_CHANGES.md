@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Start cold guest profile reads in the boot loader
+
+- The public profile ID and handle are present before boot. Once configuration arrives, the boot loader starts the identity and activity preview reads in parallel and the page consumes those same promises. Signed-in sessions keep their own reads and same-tab snapshot candidates wait for the warm-start decision.
+
 ## 2026-12-06 — Preload profile data actions from hosted profile HTML
 
 - Hosted profile HTML preloads the versioned `profile-data-actions.js` alongside `user-page.js`. Profile reads reuse the existing lazy import URL so public cards can consume prefetched data without waiting for a late module download.

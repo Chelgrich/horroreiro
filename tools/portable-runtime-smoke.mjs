@@ -269,8 +269,11 @@ try {
       html.includes('name="robots" content="index, follow"') && html.includes(`<h1>${name}</h1>`) &&
       html.includes(`"@type":"${type}"`), `${path}: public SEO must reach the initial HTML`);
     if (type !== 'ProfilePage') assert(html.includes('<a href="/movie/seo-film">A &lt;Film&gt; (2026)</a>'), 'Filmography fallback must link to movies');
-    assert(html.includes(`<meta name="app-profile-id" content="${seoUserId}" data-profile-handle="seo-user">`) === (type === 'ProfilePage'),
+    const profileHint = html.indexOf(`<meta name="app-profile-id" content="${seoUserId}" data-profile-handle="seo-user">`);
+    assert((profileHint !== -1) === (type === 'ProfilePage'),
       'The ID and handle hint must appear only on profile pages');
+    if (type === 'ProfilePage') assert(profileHint < html.indexOf('/boot-loader.js'),
+      'The profile hint must be available before boot starts');
     const build = html.match(/<meta name="app-build-version" content="([^"]+)">/)?.[1];
     for (const file of profileModuleFiles) {
       assert(html.includes(`<link rel="modulepreload" href="/app-assets/${build}?file=${file}">`) === (type === 'ProfilePage'),
