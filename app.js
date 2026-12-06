@@ -9487,6 +9487,7 @@ function getMovieSocialControllerContext() {
   return {
     moviePage,
     supabaseClient,
+    captureSession: () => getAuthSessionController().captureSession(),
     fetchSupabaseIdBatches,
     fetchAllSupabaseRowsResult,
     escapeHtml,
@@ -9597,14 +9598,9 @@ function getMoviePageCommentsSectionHtml(movie, options = {}) {
   return getMoviePageCommentsFallbackSectionHtml({ isLoading: options.isLoading !== false });
 }
 
-async function fetchMovieReviews(movieId) {
+async function fetchMovieDiscussion(movieId) {
   const controller = await ensureMovieSocialControllerLoaded();
-  return controller.fetchMovieReviews(movieId);
-}
-
-async function fetchMovieComments(movieId) {
-  const controller = await ensureMovieSocialControllerLoaded();
-  return controller.fetchMovieComments(movieId);
+  return controller.fetchMovieDiscussion(movieId);
 }
 
 function bindMoviePageReviewEvents(movie) {
@@ -11600,8 +11596,7 @@ async function reloadMoviePageData(movieId) {
   if (rpcMovie) {
     await Promise.all([
       ensureMovieCompanyItemsLoaded(rpcMovie),
-      fetchMovieReviews(movieId),
-      fetchMovieComments(movieId)
+      fetchMovieDiscussion(movieId)
     ]);
     return rpcMovie;
   }
@@ -11611,8 +11606,7 @@ async function reloadMoviePageData(movieId) {
     fetchMovieRatingStatsForMovie(movieId),
     fetchCurrentUserRatingForMovie(movieId),
     fetchMovieWatchlistForCurrentUser(movieId),
-    fetchMovieReviews(movieId),
-    fetchMovieComments(movieId),
+    fetchMovieDiscussion(movieId),
     fetchMoviePosterImagesForMovieSafe(movieId, { force: true })
   ]);
 
@@ -17971,18 +17965,14 @@ async function loadDeferredMoviePageSections(movie, { shouldRender = true } = {}
   return getMoviePageOrchestratorController().loadDeferredMoviePageSections(movie, {
     getCurrentMovieId: () => currentMoviePageMovieId,
     loadSimilarMovies: loadMoviePageSimilarMovies,
-    fetchReviews: fetchMovieReviews,
+    fetchDiscussion: fetchMovieDiscussion,
     renderReviewsSection: renderMoviePageReviewsSection,
     renderReviewsStatus: renderMoviePageReviewsStatus,
-    onReviewsLoadError: error => {
-      console.error('Ошибка загрузки рецензий на деталке:', error);
+    onDiscussionLoadError: error => {
+      console.error('Ошибка загрузки обсуждения на деталке:', error);
     },
-    fetchComments: fetchMovieComments,
     renderCommentsSection: renderMoviePageCommentsSection,
     renderCommentsStatus: renderMoviePageCommentsStatus,
-    onCommentsLoadError: error => {
-      console.error('Ошибка загрузки комментариев на деталке:', error);
-    },
     syncCatalogSnapshot: syncCatalogSessionSnapshotMovieState,
     persistSessionCache: persistCurrentMoviePageSessionCache
   }, { shouldRender });

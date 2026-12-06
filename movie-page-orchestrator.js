@@ -104,33 +104,23 @@ export function createMoviePageOrchestratorController(context = {}) {
 
     deferredTasks.push(bindings.loadSimilarMovies(movie, 4, { shouldRender }));
 
-    const reviewsTask = bindings.fetchReviews(movie.id)
+    const discussionTask = bindings.fetchDiscussion(movie.id)
       .then(() => {
         if (shouldRender && shouldKeepRendering()) {
           bindings.renderReviewsSection(movie);
-        }
-      })
-      .catch(error => {
-        bindings.onReviewsLoadError?.(error);
-
-        if (shouldRender && shouldKeepRendering()) {
-          bindings.renderReviewsStatus('Не удалось обновить рецензии. Попробуй обновить страницу.');
-        }
-      });
-
-    deferredTasks.push(
-      Promise.allSettled([reviewsTask, bindings.fetchComments(movie.id)]).then(([, comments]) => {
-        if (comments.status === 'rejected') {
-          bindings.onCommentsLoadError?.(comments.reason);
-
-          if (shouldRender && shouldKeepRendering()) {
-            bindings.renderCommentsStatus('Не удалось обновить комментарии. Попробуй обновить страницу.');
-          }
-        } else if (shouldRender && shouldKeepRendering()) {
           bindings.renderCommentsSection(movie);
         }
       })
-    );
+      .catch(error => {
+        bindings.onDiscussionLoadError?.(error);
+
+        if (shouldRender && shouldKeepRendering()) {
+          bindings.renderReviewsStatus('Не удалось обновить рецензии. Попробуй обновить страницу.');
+          bindings.renderCommentsStatus('Не удалось обновить комментарии. Попробуй обновить страницу.');
+        }
+      });
+
+    deferredTasks.push(discussionTask);
 
     await Promise.allSettled(deferredTasks);
 

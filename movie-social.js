@@ -31,6 +31,7 @@ export function createMovieSocialController(context = {}) {
   runConfirmedAction,
   renderMoviePage,
   getCurrentUser,
+  captureSession,
   getIsAdmin,
   getCurrentMoviePageMovieData,
   isMovieReviewLikesTableUnavailableError,
@@ -43,6 +44,9 @@ let allMovieComments = [];
 let areMovieReviewLikesAvailable = true;
 let areMovieCommentsAvailable = true;
 let areMovieCommentLikesAvailable = true;
+let isMovieDiscussionRpcAvailable = true;
+let latestReviewRead;
+let latestCommentRead;
 const reviewRequestInFlight = new Set();
 const reviewLikeRequestInFlight = new Set();
 const movieReviewHighlightTimers = new WeakMap();
@@ -794,7 +798,7 @@ async function fetchMovieReviewLikes(reviewIds = []) {
   return data || [];
 }
 
-async function fetchMovieReviews(movieId) {
+async function fetchLegacyMovieReviews(movieId, isCurrent) {
   if (!movieId) {
     allMovieReviews = [];
     return;
@@ -814,6 +818,7 @@ async function fetchMovieReviews(movieId) {
     `)
     .eq('movie_id', movieId)
     .order('updated_at', { ascending: false });
+  if (!isCurrent()) return;
 
   if (error) {
     console.error('Ошибка загрузки рецензий:', error);
@@ -853,6 +858,7 @@ async function fetchMovieReviews(movieId) {
         .eq('movie_id', movieId)
         .in('user_id', ids))
     ]);
+    if (!isCurrent()) return;
 
     if (reviewLikesResult.error) {
       console.error('Ошибка загрузки лайков рецензий:', reviewLikesResult.error);
@@ -928,7 +934,7 @@ async function fetchMovieCommentLikes(commentIds = []) {
   return data || [];
 }
 
-async function fetchMovieComments(movieId) {
+async function fetchLegacyMovieComments(movieId, isCurrent) {
   if (!movieId) {
     allMovieComments = [];
     return;
@@ -959,6 +965,7 @@ async function fetchMovieComments(movieId) {
     `)
     .eq('movie_id', movieId)
     .order('created_at', { ascending: true });
+  if (!isCurrent()) return;
 
   if (error) {
     if (isMovieCommentsTableUnavailableError(error)) {
@@ -1000,6 +1007,7 @@ async function fetchMovieComments(movieId) {
         .then(profilesData => ({ data: profilesData, error: null }))
         .catch(error => ({ data: null, error }))
     ]);
+    if (!isCurrent()) return;
 
     if (commentLikesResult.error) {
       console.error('Ошибка загрузки лайков комментариев:', commentLikesResult.error);
@@ -1025,6 +1033,57 @@ async function fetchMovieComments(movieId) {
     likes_count: commentLikeStats.countsByCommentId.get(String(comment.id)) || 0,
     is_liked_by_current_user: commentLikeStats.currentUserLikedCommentIds.has(String(comment.id))
   }));
+}
+
+async function fetchMovieDiscussion(movieId, section = 'all') {
+  const loadReviews = section !== 'comments';
+  const loadComments = section !== 'reviews';
+  const { isCurrent } = captureSession();
+  const read = {};
+  if (loadReviews) latestReviewRead = read;
+  if (loadComments) latestCommentRead = read;
+  const isReviewReadCurrent = () => isCurrent() && latestReviewRead === read;
+  const isCommentReadCurrent = () => isCurrent() && latestCommentRead === read;
+
+  if (movieId && isMovieDiscussionRpcAvailable) {
+    const { data, error } = await supabaseClient.rpc('get_movie_discussion', { p_movie_id: movieId, p_section: section }, { get: true });
+    if (!isCurrent()) return;
+    if (!error) {
+      const profiles = new Map(data.profiles.map(profile => [String(profile.id), profile]));
+      const withProfile = row => ({ ...row, profiles: profiles.get(String(row.user_id)) || null });
+      if (loadReviews && isReviewReadCurrent()) {
+        const authorIds = new Set(data.reviews.map(review => String(review.user_id)));
+        if (authorIds.size) {
+          upsertKnownMovieRatingRows(data.ratings, row => String(row.movie_id) === String(movieId) && authorIds.has(String(row.user_id)));
+        } else {
+          const viewerId = String(getCurrentUser()?.id || '');
+          removeKnownMovieRatingRows(row => String(row.movie_id) === String(movieId) && String(row.user_id) !== viewerId);
+        }
+        allMovieReviews = data.reviews.map(withProfile);
+      }
+      if (loadComments && isCommentReadCurrent()) {
+        allMovieComments = data.comments.map(comment => ({
+          ...withProfile(comment), depth: Math.max(0, Math.min(MOVIE_COMMENT_MAX_DEPTH, Number(comment.depth || 0)))
+        }));
+      }
+      return;
+    }
+    if (!['PGRST202', '42883', '42P01', '42703', '42501'].includes(error.code)) throw error;
+    isMovieDiscussionRpcAvailable = false;
+  }
+
+  await Promise.all([
+    loadReviews && isReviewReadCurrent() ? fetchLegacyMovieReviews(movieId, isReviewReadCurrent) : null,
+    loadComments && isCommentReadCurrent() ? fetchLegacyMovieComments(movieId, isCommentReadCurrent) : null
+  ]);
+}
+
+function fetchMovieReviews(movieId) {
+  return fetchMovieDiscussion(movieId, 'reviews');
+}
+
+function fetchMovieComments(movieId) {
+  return fetchMovieDiscussion(movieId, 'comments');
 }
 
 async function refreshMovieReviewsAfterMutation(movieId, reviewIdToCollapse = null) {
@@ -3427,6 +3486,7 @@ function bindMoviePageCommentEvents(movie) {
     getMoviePageCommentsSectionHtml,
     fetchMovieReviews,
     fetchMovieComments,
+    fetchMovieDiscussion,
     bindMoviePageReviewEvents,
     bindMoviePageCommentEvents,
     focusMoviePageHashTarget,

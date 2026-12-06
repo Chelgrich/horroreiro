@@ -159,23 +159,22 @@ refreshResponse.resolve([]);
 await refresh;
 assert.deepEqual(moviePageEvents, [['render', []]]);
 
-const heldReviews = Promise.withResolvers();
+const heldDiscussion = Promise.withResolvers();
 const socialEvents = [];
 const socialLoad = page.loadDeferredMoviePageSections(movie, {
   getCurrentMovieId: () => movie.id,
   loadSimilarMovies: async () => {},
-  fetchReviews: () => heldReviews.promise,
-  fetchComments: async () => { socialEvents.push('fetch comments'); },
+  fetchDiscussion: () => { socialEvents.push('fetch discussion'); return heldDiscussion.promise; },
   renderReviewsSection: () => socialEvents.push('render reviews'),
   renderCommentsSection: () => socialEvents.push('render comments'),
   syncCatalogSnapshot() {},
   persistSessionCache() {}
 });
 await Promise.resolve();
-assert.deepEqual(socialEvents, ['fetch comments'], 'Comments fetch in parallel and wait for review layout before painting');
-heldReviews.resolve();
+assert.deepEqual(socialEvents, ['fetch discussion'], 'One discussion read starts before the sections render');
+heldDiscussion.resolve();
 await socialLoad;
-assert.deepEqual(socialEvents, ['fetch comments', 'render reviews', 'render comments']);
+assert.deepEqual(socialEvents, ['fetch discussion', 'render reviews', 'render comments']);
 
 const partialReturn = [];
 await page.loadMoviePageByRouteParams({ slug: 'fixture' }, {

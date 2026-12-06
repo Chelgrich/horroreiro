@@ -32,6 +32,7 @@ const socialAdapters = {
   getPublicProfileAvatarUrl: () => '',
   getUserPageAvatarLetter: () => 'F',
   getCurrentUser: () => null,
+  captureSession: () => ({ isCurrent: () => true }),
   getIsAdmin: () => false,
   getCurrentUserRating: () => null,
   getMovieUserRating: () => null,
@@ -51,6 +52,7 @@ const controller = createMovieSocialController({
   getCurrentUserRating: () => 8,
   getMovieUserRating: () => authorRating,
   supabaseClient: {
+    rpc: async () => ({ error: { code: 'PGRST202' } }),
     from(table) {
       reads.push(table);
       return {
@@ -89,10 +91,33 @@ controller.clearReviews();
 assert.equal(controller.getSnapshot(movie.id).movieReviews.length, 0);
 assert.equal(controller.getSnapshot(movie.id).movieComments.length, 1, 'Clearing reviews retains comments');
 
+const discussionCalls = [];
+const profiles = [{ id: 'author', display_name: 'Shared author' }];
+const discussion = createMovieSocialController({
+  ...socialAdapters,
+  supabaseClient: { async rpc(name, args, options) {
+    discussionCalls.push([name, args, options]);
+    return { data: { profiles, ratings: [],
+      reviews: [{ ...review, likes_count: 7, is_liked_by_current_user: true }],
+      comments: [{ ...comment, likes_count: 3, is_liked_by_current_user: false }] } };
+  } },
+  fetchPublicProfilesByIds() { assert.fail('The response already contains the shared profiles'); }
+});
+await discussion.fetchMovieDiscussion(movie.id);
+assert.deepEqual(discussionCalls, [['get_movie_discussion', { p_movie_id: movie.id, p_section: 'all' }, { get: true }]]);
+const snapshot = discussion.getSnapshot(movie.id);
+assert.equal(snapshot.movieReviews[0].profiles, snapshot.movieComments[0].profiles);
+assert.equal(snapshot.movieReviews[0].profiles.display_name, 'Shared author');
+assert.equal(snapshot.movieReviews[0].likes_count, 7);
+assert.equal(snapshot.movieReviews[0].is_liked_by_current_user, true);
+assert.equal(snapshot.movieComments[0].likes_count, 3);
+assert.equal(snapshot.movieComments[0].is_liked_by_current_user, false);
+
 errors.movie_comments = { code: 'missing' };
 const unavailable = createMovieSocialController({
   ...socialAdapters,
-  supabaseClient: { from: table => { reads.push(table); return { select() { return this; }, eq() { return this; }, order: async () => ({ error: errors.movie_comments }) }; } },
+  supabaseClient: { rpc: async () => ({ error: { code: 'PGRST202' } }),
+    from: table => { reads.push(table); return { select() { return this; }, eq() { return this; }, order: async () => ({ error: errors.movie_comments }) }; } },
   isMovieCommentsTableUnavailableError: error => error?.code === 'missing'
 });
 await unavailable.fetchMovieComments(movie.id);
@@ -127,7 +152,7 @@ const actions = createMovieSocialController({
     changed.push([movieId, hasReviews]);
   },
   persistCurrentMoviePageSessionCache: () => { persisted += 1; },
-  supabaseClient: { from: () => ({
+  supabaseClient: { rpc: async () => ({ error: { code: 'PGRST202' } }), from: () => ({
     select() { return this; }, delete() { return this; }, eq() { return this; },
     order: async () => ({ data: [] }), then: resolve => Promise.resolve({ error: null }).then(resolve)
   }) }

@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Load movie discussions in one read
+
+- The detail page reads reviews, comments, their public author profiles, author ratings, and per-viewer like summaries in a single request. A mutation refreshes its own section. The read uses the existing database policies. Install `tools/movie-discussion.sql` before deploying the client.
+
 ## 2026-12-06 — Start following cards on session restoration
 
 - The following page starts its read as soon as the viewer is restored, in parallel with the viewer profile and header. One ordered read embeds each followed profile's public fields and the viewer's per-follow notification preferences. Older schemas without the required relationships or columns still use the separate reads. A stale session result cannot replace the current page.

@@ -157,6 +157,7 @@ Rules:
 - If referenced review contains spoiler/profanity, the snippet should not expose hidden text.
 - Admin can delete/moderate any comment.
 - Own comments with replies cannot be edited.
+- `get_movie_discussion(p_movie_id, p_section)` is a read-only security-invoker RPC. It returns up to 1000 cards per requested section, shares a public profile projection across both sections, and computes like counts plus the caller's own like using `auth.uid()`. It retains the existing review-author ratings and uses the current table grants and RLS. Install `tools/movie-discussion.sql` before deploying the client.
 
 ### Profiles
 
