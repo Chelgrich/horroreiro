@@ -16,12 +16,16 @@ export function addAppBuildHint(html, env, requestUrl, assetPath) {
   if (!/^[a-zA-Z0-9._-]+$/.test(build)) return html;
   const { hostname } = new URL(requestUrl);
   const localDev = hostname === 'localhost' || hostname === '127.0.0.1';
-  const notificationsPreload = assetPath === '/notifications.html'
-    ? `\n  <link rel="modulepreload" href="/app-assets/${build}?file=notifications-page.js">`
+  const pageModule = {
+    '/notifications.html': 'notifications-page.js',
+    '/user.html': 'user-page.js'
+  }[assetPath];
+  const modulePreload = pageModule
+    ? `\n  <link rel="modulepreload" href="/app-assets/${build}?file=${pageModule}">`
     : '';
   const preloads = localDev ? '' : `
   <link rel="preload" as="script" href="/${supabaseBrowserSdk}">
-  <link rel="preload" as="script" href="/app-assets/${build}?file=app.js">${notificationsPreload}`;
+  <link rel="preload" as="script" href="/app-assets/${build}?file=app.js">${modulePreload}`;
   return html.replace('<head>', `<head>\n  <meta name="app-build-version" content="${build}">${preloads}`);
 }
 

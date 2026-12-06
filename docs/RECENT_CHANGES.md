@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Preload the profile page module from hosted HTML
+
+- The hosted profile shell announces the current release's `user-page.js` with `modulepreload` alongside the common scripts. The profile initializer consumes the same module URL at its existing import point.
+
 ## 2026-12-06 — Start public profile reads during interface loading
 
 - On a cold guest visit to a verified `/user/<handle>` route, the loader starts the public identity and activity preview reads when configuration arrives. The controller reuses the promises only for the matching profile and falls back to its normal reads if a prefetch fails. Warm snapshots and signed-in visits skip these guest requests.
