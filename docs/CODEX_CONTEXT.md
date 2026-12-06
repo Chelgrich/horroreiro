@@ -91,7 +91,7 @@ Page HTML is static shell plus shared scripts:
   - is the default warm-return mechanism for future non-catalog/non-movie pages unless a page has a stronger custom warm-start reason.
 - `app-script-loader.js`
   - waits for `window.__ENV_READY__`;
-  - reuses the parser-discovered script preloads emitted by `addAppBuildHint` with the HTML build hint. Missing or superseded execution URLs are preloaded by the loader. The hosted notification and profile shells also preload their versioned page modules for the later imports;
+  - reuses the parser-discovered script preloads emitted by `addAppBuildHint` with the HTML build hint. Missing or superseded app and SDK URLs are preloaded by the loader. The hosted notification and profile shells also preload their versioned page modules for the later imports. Hosted profiles preload the shared layout and runtime scripts from HTML while CSS is loading and mount the interface after styles are ready;
   - starts the anonymous first-page RPC on a hosted default catalog without a same-tab snapshot as soon as configuration is ready, in parallel with CSS. The runtime receives that same request after styles are ready;
   - loads `shared-layout.js`;
   - mounts shared header, auth modal, display-name modal, footer;

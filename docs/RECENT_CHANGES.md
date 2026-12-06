@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Download shared profile scripts in parallel with CSS
+
+- Hosted profile HTML preloads the versioned shared layout and page runtime scripts. The loader reuses those downloads and mounts the interface after the profile's styles are ready.
+
 ## 2026-12-06 — Start cold guest profile reads in the boot loader
 
 - The public profile ID and handle are present before boot. Once configuration arrives, the boot loader starts the identity and activity preview reads in parallel and the page consumes those same promises. Signed-in sessions keep their own reads and same-tab snapshot candidates wait for the warm-start decision.

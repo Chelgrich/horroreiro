@@ -92,6 +92,7 @@ for (const path of ['/notifications', '/notifications.html']) {
 }
 assert(!catalogHtml.includes(notificationsPreload), 'The notifications module must stay page-specific');
 const profileModuleFiles = ['user-page.js', 'profile-data-actions.js'];
+const profileSharedScripts = ['shared-layout.js', 'app-page-runtime.js'];
 const profileShell = await (await fetchPortable('/user.html')).text();
 const localCatalog = await runtime.handleRequest(new Request('http://localhost/'));
 assert(scriptPreloads(await localCatalog.text()).length === 0, 'Local shell must use the loader’s local asset URLs');
@@ -99,6 +100,13 @@ const localNotifications = await runtime.handleRequest(new Request('http://local
 assert(!(await localNotifications.text()).includes(notificationsPreload), 'Local notifications keep the local module URL');
 const localProfile = await runtime.handleRequest(new Request('http://localhost/user.html'));
 const localProfileShell = await localProfile.text();
+assert(scriptPreloads(localProfileShell).length === 0, 'Local profiles keep the loader’s local script URLs');
+for (const file of profileSharedScripts) {
+  const href = `/app-assets/portable-smoke?file=${file}`;
+  assert(scriptPreloads(profileShell).filter(path => path === href).length === 1 &&
+      profileShell.indexOf(href) < profileShell.indexOf('/boot-loader.js'),
+    `${file} must preload once from the hosted profile shell before boot`);
+}
 for (const file of profileModuleFiles) {
   const preload = `<link rel="modulepreload" href="/app-assets/portable-smoke?file=${file}">`;
   assert(profileShell.includes(preload) && profileShell.indexOf(preload) < profileShell.indexOf('/boot-loader.js'),
@@ -275,6 +283,10 @@ try {
     if (type === 'ProfilePage') assert(profileHint < html.indexOf('/boot-loader.js'),
       'The profile hint must be available before boot starts');
     const build = html.match(/<meta name="app-build-version" content="([^"]+)">/)?.[1];
+    for (const file of profileSharedScripts) {
+      assert(scriptPreloads(html).includes(`/app-assets/${build}?file=${file}`) === (type === 'ProfilePage'),
+        `Only profiles must preload ${file} at the HTML build version`);
+    }
     for (const file of profileModuleFiles) {
       assert(html.includes(`<link rel="modulepreload" href="/app-assets/${build}?file=${file}">`) === (type === 'ProfilePage'),
         `Only the profile route must preload ${file} at its HTML build version`);

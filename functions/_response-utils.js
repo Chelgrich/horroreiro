@@ -16,6 +16,11 @@ export function addAppBuildHint(html, env, requestUrl, assetPath) {
   if (!/^[a-zA-Z0-9._-]+$/.test(build)) return html;
   const { hostname } = new URL(requestUrl);
   const localDev = hostname === 'localhost' || hostname === '127.0.0.1';
+  const scripts = ['app.js'];
+  if (assetPath === '/user.html') scripts.push('shared-layout.js', 'app-page-runtime.js');
+  const scriptPreloads = scripts.map(file =>
+    `\n  <link rel="preload" as="script" href="/app-assets/${build}?file=${file}">`
+  ).join('');
   const pageModules = {
     '/notifications.html': ['notifications-page.js'],
     '/user.html': ['user-page.js', 'profile-data-actions.js']
@@ -24,8 +29,7 @@ export function addAppBuildHint(html, env, requestUrl, assetPath) {
     `\n  <link rel="modulepreload" href="/app-assets/${build}?file=${file}">`
   ).join('');
   const preloads = localDev ? '' : `
-  <link rel="preload" as="script" href="/${supabaseBrowserSdk}">
-  <link rel="preload" as="script" href="/app-assets/${build}?file=app.js">${modulePreloads}`;
+  <link rel="preload" as="script" href="/${supabaseBrowserSdk}">${scriptPreloads}${modulePreloads}`;
   return html.replace('<head>', `<head>\n  <meta name="app-build-version" content="${build}">${preloads}`);
 }
 
