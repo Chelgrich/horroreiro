@@ -105,7 +105,7 @@ function Read-SecretFromPrompt($Name) {
   }
 }
 
-function Get-RequiredDeployValue($Name, $LocalEnvValues, [switch]$Secret) {
+function Get-DeployValue($Name, $LocalEnvValues, [switch]$Secret, [switch]$Optional) {
   $value = [Environment]::GetEnvironmentVariable($Name, "Process")
 
   if ([string]::IsNullOrWhiteSpace($value) -and $LocalEnvValues.ContainsKey($Name)) {
@@ -122,6 +122,10 @@ function Get-RequiredDeployValue($Name, $LocalEnvValues, [switch]$Secret) {
 
   if (-not [string]::IsNullOrWhiteSpace($value) -and $value -notmatch '<.*>') {
     return $value
+  }
+
+  if ($Optional) {
+    return ''
   }
 
   if ($Secret) {
@@ -158,9 +162,9 @@ function Run-DeployedSmoke($Label, $BaseUrl, $ExpectedVersion) {
 Assert-CleanWorktree
 
 $localEnvValues = Read-LocalEnvFile $EnvFile
-$supabaseUrl = Get-RequiredDeployValue "SUPABASE_URL" $localEnvValues
-$supabaseAnonKey = Get-RequiredDeployValue "SUPABASE_ANON_KEY" $localEnvValues
-$supabaseServiceRoleKey = Get-RequiredDeployValue "SUPABASE_SERVICE_ROLE_KEY" $localEnvValues -Secret
+$supabaseUrl = Get-DeployValue "SUPABASE_URL" $localEnvValues
+$supabaseAnonKey = Get-DeployValue "SUPABASE_ANON_KEY" $localEnvValues
+$supabaseServiceRoleKey = Get-DeployValue "SUPABASE_SERVICE_ROLE_KEY" $localEnvValues -Secret
 
 Assert-DeploySecretShape "SUPABASE_URL" $supabaseUrl '^https://[^/]+\.supabase\.co/?$' "Expected a Supabase project URL like https://project.supabase.co."
 Assert-DeploySecretShape "SUPABASE_ANON_KEY" $supabaseAnonKey '^(sb_publishable_|eyJ)' "Expected a publishable/anon key."
@@ -242,6 +246,15 @@ $currentRevision = yc serverless container revision get $latestRevision.id --for
 $runtimeServiceAccountId = [string]$currentRevision.service_account_id
 
 $revisionEnv = "NODE_ENV=production,HOST=0.0.0.0,APP_BUILD_VERSION=$version,SUPABASE_URL=$supabaseUrl,SUPABASE_ANON_KEY=$supabaseAnonKey,SUPABASE_SERVICE_ROLE_KEY=$supabaseServiceRoleKey"
+foreach ($providerKey in @('TMDB_READ_ACCESS_TOKEN', 'TRAKT_API_KEY')) {
+  $providerValue = Get-DeployValue $providerKey $localEnvValues -Optional
+  if (-not $providerValue) {
+    $providerValue = $currentRevision.image.environment.$providerKey
+  }
+  if ($providerValue) {
+    $revisionEnv += ",$providerKey=$providerValue"
+  }
+}
 
 $deployArgs = @(
   "serverless", "container", "revision", "deploy",

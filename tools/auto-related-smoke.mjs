@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { onRequestGet as requestDiagnostics } from '../functions/admin/auto-related/diagnostics.js';
+import { onRequestPost as requestSync } from '../functions/admin/auto-related/[movieId].js';
 
 import { readAutoRelatedConfig } from './auto-related/config.mjs';
 import { fetchJsonWithRetry } from './auto-related/http-client.mjs';
@@ -895,6 +896,7 @@ await checkCoverageReport();
 
 const originalFetch = globalThis.fetch;
 const diagnosticReads = [];
+const serverEnv = { SUPABASE_URL: 'https://fixture.invalid', SUPABASE_ANON_KEY: 'anon-fixture', SUPABASE_SERVICE_ROLE_KEY: 'server-fixture' };
 try {
   globalThis.fetch = async (url, opts) => {
     const path = new URL(url).pathname;
@@ -913,7 +915,7 @@ try {
     });
   };
   const response = await requestDiagnostics({
-    env: { SUPABASE_URL: 'https://fixture.invalid', SUPABASE_ANON_KEY: 'anon-fixture', SUPABASE_SERVICE_ROLE_KEY: 'server-fixture' },
+    env: serverEnv,
     request: new Request('https://site.invalid/admin/auto-related/diagnostics', { headers: { Authorization: 'Bearer viewer-fixture' } })
   });
   assert.equal(response.status, 200);
@@ -921,6 +923,18 @@ try {
   assert.equal(result.summary.moviesNeverSynced, 2);
   assert.deepEqual(result.hiddenPairs[0].evidence, { direct: [], reverse: [{ provider: 'trakt_related', rank: 2 }] });
   assert.deepEqual(diagnosticReads, ['/auth/v1/user', '/rest/v1/rpc/is_admin', '/rest/v1/rpc/get_auto_related_diagnostics']);
+
+  diagnosticReads.length = 0;
+  const unavailable = await requestSync({
+    env: serverEnv,
+    params: { movieId: 'a' },
+    request: new Request('https://site.invalid/admin/auto-related/a', {
+      method: 'POST', headers: { Authorization: 'Bearer viewer-fixture' }
+    })
+  });
+  assert.equal(unavailable.status, 503);
+  assert.equal((await unavailable.json()).ok, false);
+  assert.deepEqual(diagnosticReads, ['/auth/v1/user', '/rest/v1/rpc/is_admin']);
 } finally {
   globalThis.fetch = originalFetch;
 }

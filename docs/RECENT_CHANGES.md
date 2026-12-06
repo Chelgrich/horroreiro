@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Keep auto-related provider credentials during production releases
+
+- The Yandex release script passes the server-only TMDb and Trakt values into each revision and reuses the previous revision's values when they are absent locally. The admin endpoint returns 503 when neither provider is configured, before reading or updating recommendation state.
+
 ## 2026-12-06 — Use the current TMDb link when syncing related movies
 
 - Auto-related matching uses the TMDb link saved on the movie card before falling back to the last synced ID. For “Извод: Ведьмина топь”, TMDb returns 404 for the old ID `1592554` and resolves the verified IMDb title to `1576823`.

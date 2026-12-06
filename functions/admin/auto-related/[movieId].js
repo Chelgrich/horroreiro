@@ -74,15 +74,18 @@ export async function onRequestPost(context) {
   if (authorization.status) {
     return jsonResponse(authorization.status, { ok: false, message: adminAuthorizationMessage(authorization.status) });
   }
+  const config = readAutoRelatedConfig({ ...env, AUTO_RELATED_MOVIES: 'true' });
+  if (!config.tmdbReadAccessToken && !config.traktApiKey) {
+    return jsonResponse(503, {
+      message: 'Не настроены провайдеры автопохожих TMDb и Trakt.',
+      ok: false
+    });
+  }
   try {
     const {
       formatAutoRelatedSyncSummary,
       syncOneAutoRelatedMovie
     } = await loadAutoRelatedSyncRunner();
-    const config = readAutoRelatedConfig({
-      ...env,
-      AUTO_RELATED_MOVIES: 'true'
-    });
     const result = await syncOneAutoRelatedMovie({
       config,
       force: true,
