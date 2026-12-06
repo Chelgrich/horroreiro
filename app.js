@@ -578,9 +578,6 @@ let manualSimilarDataLoadPromise = null;
 let manualSimilarMovieIdsLoadedByMovieId = new Set();
 let manualSimilarMovieIdsLoadPromisesByMovieId = new Map();
 let manualSimilarDraftDirty = false;
-let isManualSimilarAuditRunning = false;
-let isCompletenessAuditRunning = false;
-let isDatabaseExportRunning = false;
 let moviePosterImagesByMovieId = new Map();
 let moviePosterImagesLoadedByMovieId = new Set();
 let moviePosterImagesLoadPromisesByMovieId = new Map();
@@ -633,16 +630,12 @@ let currentMoviePageSimilarMovieIds = [];
 let currentMoviePageSimilarMovies = [];
 let areDirectorsAvailable = true;
 let currentDirectorPageData = null;
-let currentDirectorsAdminRows = [];
-let currentDirectorsAdminMovieRows = [];
 let areCompaniesAvailable = true;
 let currentCompanyPageData = null;
 let companyPagesControllerPromise = null;
 let companyPagesController = null;
 let directorPageControllerPromise = null;
 let directorPageController = null;
-let directorsAdminFrameworkAppPromise = null;
-let directorsAdminFrameworkApp = null;
 let moviePageSimilarControllerPromise = null;
 let moviePageSimilarController = null;
 let catalogFilterToolsPromise = null;
@@ -1100,27 +1093,6 @@ function getManualSimilarMovieLabel(movie) {
   return `${title}${year}`;
 }
 
-function compareManualSimilarAuditMovies(firstMovie, secondMovie) {
-  const firstReleaseYear = Number(firstMovie?.release_year || firstMovie?.year || 0);
-  const secondReleaseYear = Number(secondMovie?.release_year || secondMovie?.year || 0);
-
-  if (firstReleaseYear !== secondReleaseYear) {
-    return secondReleaseYear - firstReleaseYear;
-  }
-
-  const firstReleaseMonth = Number(firstMovie?.release_month || 0);
-  const secondReleaseMonth = Number(secondMovie?.release_month || 0);
-
-  if (firstReleaseMonth !== secondReleaseMonth) {
-    return secondReleaseMonth - firstReleaseMonth;
-  }
-
-  return getManualSimilarMovieLabel(firstMovie).localeCompare(
-    getManualSimilarMovieLabel(secondMovie),
-    'ru'
-  );
-}
-
 async function fetchAllSupabaseRows(createQuery, pageSize = 1000, requestPage = makeQuery => makeQuery(), startAt = 0) {
   const rows = [];
   let from = startAt;
@@ -1159,259 +1131,6 @@ async function fetchSupabaseIdBatches(ids, loadBatch) {
     rows.push(...(data || []));
   }
   return { data: rows, error: null };
-}
-
-const ADMIN_COMPLETENESS_MOVIE_SELECT = `
-  id,
-  slug,
-  title,
-  year,
-  release_year,
-  release_month,
-  production,
-  distribution,
-  russian_distribution,
-  poster_url,
-  kinopoisk_url,
-  trailer_url
-`;
-
-async function fetchAdminMovieRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movies')
-      .select('*')
-      .order('title', { ascending: true })
-      .order('year', { ascending: true })
-  ));
-}
-
-async function fetchAdminCompletenessMovieRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movies')
-      .select(ADMIN_COMPLETENESS_MOVIE_SELECT)
-      .order('title', { ascending: true })
-      .order('year', { ascending: true })
-  ));
-}
-
-async function fetchAdminMoviePosterImageRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movie_poster_images')
-      .select('*')
-      .order('movie_id', { ascending: true })
-      .order('position', { ascending: true })
-  ));
-}
-
-async function fetchAdminMovieGenreRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movie_genres')
-      .select('*, genres (*)')
-      .order('movie_id', { ascending: true })
-      .order('position', { ascending: true })
-  ));
-}
-
-async function fetchAdminMovieCountryRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movie_countries')
-      .select('*, countries (*)')
-      .order('movie_id', { ascending: true })
-  ));
-}
-
-async function fetchAdminManualSimilarRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movie_manual_similar')
-      .select('*')
-      .order('movie_id', { ascending: true })
-      .order('position', { ascending: true })
-  ));
-}
-
-function groupRowsByMovieId(rows = []) {
-  return (Array.isArray(rows) ? rows : []).reduce((groupedRows, row) => {
-    const movieId = String(row?.movie_id || '').trim();
-
-    if (!movieId) {
-      return groupedRows;
-    }
-
-    if (!groupedRows.has(movieId)) {
-      groupedRows.set(movieId, []);
-    }
-
-    groupedRows.get(movieId).push(row);
-    return groupedRows;
-  }, new Map());
-}
-
-function isEmptyTextArrayLikeField(value) {
-  if (Array.isArray(value)) {
-    return normalizeTextArrayField(value).length === 0;
-  }
-
-  return !String(value || '').trim();
-}
-
-function getUniqueMoviePosterUrlCount(movie, posterRows = []) {
-  const urls = new Set();
-  const primaryPosterUrl = String(movie?.poster_url || '').trim();
-
-  if (primaryPosterUrl) {
-    urls.add(primaryPosterUrl);
-  }
-
-  posterRows.forEach(row => {
-    const imageUrl = String(row?.image_url || '').trim();
-
-    if (imageUrl) {
-      urls.add(imageUrl);
-    }
-  });
-
-  return urls.size;
-}
-
-async function runManualSimilarAudit() {
-  if (!isAdmin || isManualSimilarAuditRunning) {
-    return;
-  }
-
-  isManualSimilarAuditRunning = true;
-  accountHeaderController.setActionBusy('manualSimilarAuditButton', true);
-
-  closeAuthPopoverMenu();
-  showAppMessage('Готовлю аудит похожих фильмов...', 'info');
-
-  try {
-    await ensureManualSimilarDataLoaded({ ensureMovies: true });
-
-    if (!manualSimilarTableAvailable) {
-      showAppMessage('Аудит похожих недоступен: таблица movie_manual_similar не найдена.', 'error', true);
-      return;
-    }
-
-    const adminTools = await loadAdminActionTools();
-    const report = adminTools.buildManualSimilarAuditReport();
-    const filename = `horroreiro-manual-similar-audit-${adminTools.getDateStamp()}.txt`;
-
-    adminTools.downloadTextFile(filename, report.text);
-    showAppMessage(adminTools.getManualSimilarAuditSummaryMessage(report.summary), 'success', false, {
-      showAction: true
-    });
-  } catch (error) {
-    console.error('Ошибка аудита похожих фильмов:', error);
-    showAppMessage(`Ошибка аудита похожих: ${error.message || 'смотри консоль F12.'}`, 'error', true);
-  } finally {
-    isManualSimilarAuditRunning = false;
-    accountHeaderController.setActionBusy('manualSimilarAuditButton', false);
-  }
-}
-
-async function runCompletenessAudit() {
-  if (!isAdmin || isCompletenessAuditRunning) {
-    return;
-  }
-
-  isCompletenessAuditRunning = true;
-  accountHeaderController.setActionBusy('completenessAuditButton', true);
-  closeAuthPopoverMenu();
-  showAppMessage('Готовлю аудит заполненности...', 'info');
-
-  try {
-    const [movies, posterRows] = await Promise.all([
-      fetchAdminCompletenessMovieRows(),
-      fetchAdminMoviePosterImageRows()
-    ]);
-    const adminTools = await loadAdminActionTools();
-    const report = adminTools.buildCompletenessAuditReport(movies, posterRows);
-    const filename = `horroreiro-completeness-audit-${adminTools.getDateStamp()}.txt`;
-
-    adminTools.downloadTextFile(filename, report.text);
-    showAppMessage(adminTools.getCompletenessAuditSummaryMessage(report.summary), 'success', false, {
-      showAction: true
-    });
-  } catch (error) {
-    console.error('Ошибка аудита заполненности:', error);
-    showAppMessage(`Ошибка аудита заполненности: ${error.message || 'смотри консоль F12.'}`, 'error', true);
-  } finally {
-    isCompletenessAuditRunning = false;
-    accountHeaderController.setActionBusy('completenessAuditButton', false);
-  }
-}
-
-async function exportDatabase() {
-  if (!isAdmin || isDatabaseExportRunning) {
-    return;
-  }
-
-  isDatabaseExportRunning = true;
-  accountHeaderController.setActionBusy('databaseExportButton', true);
-  closeAuthPopoverMenu();
-  showAppMessage('Готовлю экспорт базы...', 'info');
-
-  try {
-    const [
-      movies,
-      movieGenres,
-      movieCountries,
-      posterImages,
-      manualSimilarRows,
-      people,
-      moviePeople
-    ] = await Promise.all([
-      fetchAdminMovieRows(),
-      fetchAdminMovieGenreRows(),
-      fetchAdminMovieCountryRows(),
-      fetchAdminMoviePosterImageRows(),
-      fetchAdminManualSimilarRows(),
-      fetchAdminPersonRows().catch(error => {
-        if (isDirectorsUnavailableError(error)) {
-          areDirectorsAvailable = false;
-          return [];
-        }
-
-        throw error;
-      }),
-      fetchAdminMoviePeopleRows().catch(error => {
-        if (isDirectorsUnavailableError(error)) {
-          areDirectorsAvailable = false;
-          return [];
-        }
-
-        throw error;
-      })
-    ]);
-    const adminTools = await loadAdminActionTools();
-    const payload = adminTools.buildDatabaseExportPayload({
-      movies,
-      movieGenres,
-      movieCountries,
-      posterImages,
-      manualSimilarRows,
-      people,
-      moviePeople
-    });
-    const filename = `horroreiro-database-export-${adminTools.getDateStamp()}.json`;
-
-    adminTools.downloadJsonFile(filename, payload);
-    showAppMessage(`Экспорт базы готов: ${payload.counts.movies} фильмов.`, 'success', false, {
-      showAction: true
-    });
-  } catch (error) {
-    console.error('Ошибка экспорта базы:', error);
-    showAppMessage(`Ошибка экспорта базы: ${error.message || 'смотри консоль F12.'}`, 'error', true);
-  } finally {
-    isDatabaseExportRunning = false;
-    accountHeaderController.setActionBusy('databaseExportButton', false);
-  }
 }
 
 async function runNotificationTestSuite() {
@@ -1468,7 +1187,7 @@ async function runNotificationTestSuite() {
 let editorPageControllerPromise = null;
 let editorPageController = null;
 
-function getEditorPageControllerContext(syncEditorMfa) {
+function getEditorPageControllerContext(syncEditorMfa, adminTools) {
   return {
     editorPage,
     getCurrentUser: () => currentUser,
@@ -1483,21 +1202,21 @@ function getEditorPageControllerContext(syncEditorMfa) {
     bindSharedAuthStateListener,
     openAuthModal,
     escapeHtml,
-    fetchAdminAutoRelatedDiagnostics,
-    saveAdminAutoRelatedOverride,
-    syncAdminAutoRelatedMovie,
+    fetchAdminAutoRelatedDiagnostics: adminTools.fetchAdminAutoRelatedDiagnostics,
+    saveAdminAutoRelatedOverride: adminTools.saveAdminAutoRelatedOverride,
+    syncAdminAutoRelatedMovie: adminTools.syncAdminAutoRelatedMovie,
     showAppMessage,
-    fetchAdminCompletenessMovieRows,
-    fetchAdminMoviePosterImageRows,
-    groupRowsByMovieId,
-    isEmptyTextArrayLikeField,
-    getUniqueMoviePosterUrlCount,
-    compareManualSimilarAuditMovies,
+    fetchAdminCompletenessMovieRows: adminTools.fetchAdminCompletenessMovieRows,
+    fetchAdminMoviePosterImageRows: adminTools.fetchAdminMoviePosterImageRows,
+    groupRowsByMovieId: adminTools.groupRowsByMovieId,
+    isEmptyTextArrayLikeField: adminTools.isEmptyTextArrayLikeField,
+    getUniqueMoviePosterUrlCount: adminTools.getUniqueMoviePosterUrlCount,
+    compareManualSimilarAuditMovies: adminTools.compareManualSimilarAuditMovies,
     getManualSimilarMovieLabel,
     buildMoviePageUrl,
     buildMovieCanonicalPath,
-    runCompletenessAudit,
-    exportDatabase
+    runCompletenessAudit: adminTools.runCompletenessAudit,
+    exportDatabase: adminTools.exportDatabase
   };
 }
 
@@ -1507,8 +1226,11 @@ async function loadEditorPageController() {
   }
 
   if (!editorPageControllerPromise) {
-    editorPageControllerPromise = import(getLazyFeatureModuleUrl('editor-page.js'))
-      .then(module => {
+    editorPageControllerPromise = Promise.all([
+      import(getLazyFeatureModuleUrl('editor-page.js')),
+      loadAdminActionTools()
+    ])
+      .then(([module, adminTools]) => {
         const syncEditorMfa = module.bindEditorMfa({
           mfa: supabaseClient.auth.mfa,
           loadQrEncoder: () => import(getLazyFeatureModuleUrl('assets/vendor/qrcode-generator-2.0.4.js')),
@@ -1516,7 +1238,7 @@ async function loadEditorPageController() {
           canManageMfa: () => shouldUseAuthenticatedUi() && currentUserRole === 'admin',
           withAuthRequestTimeout
         });
-        editorPageController = module.createEditorPageController(getEditorPageControllerContext(syncEditorMfa));
+        editorPageController = module.createEditorPageController(getEditorPageControllerContext(syncEditorMfa, adminTools));
         return editorPageController;
       })
       .catch(error => {
@@ -2073,166 +1795,6 @@ async function fetchAdminPersonRows() {
   ));
 }
 
-async function fetchAdminMoviePeopleRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movie_people')
-      .select('movie_id, person_id, role, position')
-      .order('role', { ascending: true })
-      .order('person_id', { ascending: true })
-      .order('position', { ascending: true })
-  ));
-}
-
-async function fetchAdminMovieDirectorRows() {
-  return fetchAllSupabaseRows(() => (
-    supabaseClient
-      .from('movie_people')
-      .select('movie_id, person_id, role, position')
-      .eq('role', 'director')
-      .order('person_id', { ascending: true })
-      .order('position', { ascending: true })
-  ));
-}
-
-function getDirectorsAdminFrameworkActions() {
-  return {
-    login: openAuthModal,
-    refresh: () => {
-      void loadDirectorsAdminPage();
-    },
-    create: openDirectorModal,
-    edit: directorId => {
-      void openDirectorModalById(directorId);
-    }
-  };
-}
-
-function getDirectorsAdminFrameworkUtils() {
-  return {
-    buildDirectorPageUrl,
-    getDirectorDisplayName,
-    getDirectorSecondaryName,
-    getDirectorLifeLabel,
-    getDirectorPlaceholderSvgHtml
-  };
-}
-
-async function ensureDirectorsAdminFrameworkApp() {
-  if (directorsAdminFrameworkApp || !directorsAdminPage) {
-    return directorsAdminFrameworkApp;
-  }
-
-  if (!directorsAdminFrameworkAppPromise) {
-    directorsAdminFrameworkAppPromise = import(getLazyFeatureModuleUrl('assets/directors-admin-app.js'))
-      .then(module => {
-        directorsAdminFrameworkApp = module.mountDirectorsAdminApp(directorsAdminPage, {
-          status: 'loading',
-          actions: getDirectorsAdminFrameworkActions(),
-          utils: getDirectorsAdminFrameworkUtils()
-        });
-
-        return directorsAdminFrameworkApp;
-      })
-      .catch(error => {
-        directorsAdminFrameworkAppPromise = null;
-        throw error;
-      });
-  }
-
-  return directorsAdminFrameworkAppPromise;
-}
-
-function renderDirectorsAdminFrameworkState(state = {}) {
-  if (!directorsAdminPage || !directorsAdminFrameworkApp) {
-    return false;
-  }
-
-  document.title = 'Режиссёры — Хоррорейро';
-  directorsAdminFrameworkApp.update({
-    ...state,
-    actions: getDirectorsAdminFrameworkActions(),
-    utils: getDirectorsAdminFrameworkUtils()
-  });
-
-  return true;
-}
-
-function renderDirectorsAdminPageLoading() {
-  if (!directorsAdminPage) {
-    return;
-  }
-
-  if (!renderDirectorsAdminFrameworkState({ status: 'loading' })) {
-    directorsAdminPage.innerHTML = '<div class="directors-admin-page-loading-state page-content-skeleton" role="status" aria-label="Загрузка режиссёров..."></div>';
-  }
-}
-
-function renderDirectorsAdminPageAuthGate() {
-  if (!directorsAdminPage) {
-    return;
-  }
-
-  if (!renderDirectorsAdminFrameworkState({ status: 'auth' })) {
-    document.title = 'Режиссёры — Хоррорейро';
-    directorsAdminPage.innerHTML = `
-      <div class="directors-admin-page-empty-state directors-admin-page-empty-state-large">
-        <p>Войди под администратором, чтобы открыть список режиссёров.</p>
-        <button type="button" class="secondary-button directors-admin-page-login-button" data-directors-admin-action="login">
-          Войти
-        </button>
-      </div>
-    `;
-  }
-}
-
-function renderDirectorsAdminPageForbidden() {
-  if (!directorsAdminPage) {
-    return;
-  }
-
-  if (!renderDirectorsAdminFrameworkState({ status: 'forbidden' })) {
-    document.title = 'Режиссёры — Хоррорейро';
-    directorsAdminPage.innerHTML = `
-      <div class="directors-admin-page-empty-state directors-admin-page-empty-state-large">
-        <p>Список режиссёров доступен только администратору.</p>
-      </div>
-    `;
-  }
-}
-
-function renderDirectorsAdminPageUnavailable() {
-  if (!directorsAdminPage) {
-    return;
-  }
-
-  if (!renderDirectorsAdminFrameworkState({ status: 'unavailable' })) {
-    document.title = 'Режиссёры — Хоррорейро';
-    directorsAdminPage.innerHTML = `
-      <div class="directors-admin-page-empty-state directors-admin-page-empty-state-large">
-        <p>Таблицы персон пока недоступны: серверный контур персон не подключён.</p>
-      </div>
-    `;
-  }
-}
-
-function renderDirectorsAdminPageError() {
-  if (!directorsAdminPage) {
-    return;
-  }
-
-  if (!renderDirectorsAdminFrameworkState({ status: 'error' })) {
-    directorsAdminPage.innerHTML = `
-      <div class="directors-admin-page-empty-state directors-admin-page-empty-state-large">
-        <p>Не удалось загрузить режиссёров. Попробуй обновить страницу.</p>
-        <button type="button" class="secondary-button directors-admin-page-login-button" data-directors-admin-action="refresh">
-          Повторить
-        </button>
-      </div>
-    `;
-  }
-}
-
 function getMoviesCountLabel(count) {
   const normalizedCount = Math.abs(Number(count) || 0);
   const lastTwoDigits = normalizedCount % 100;
@@ -2253,104 +1815,47 @@ function getMoviesCountLabel(count) {
   return 'фильмов';
 }
 
-function renderDirectorsAdminPage({ directors = [], movieDirectorRows = [] } = {}) {
-  if (!directorsAdminPage) {
-    return;
-  }
+let directorsAdminPageControllerPromise = null;
+let directorsAdminPageController = null;
 
-  const sourceDirectors = Array.isArray(directors) ? directors : [];
-  currentDirectorsAdminRows = sourceDirectors;
-  currentDirectorsAdminMovieRows = Array.isArray(movieDirectorRows) ? movieDirectorRows : [];
-
-  if (!renderDirectorsAdminFrameworkState({
-    status: 'ready',
-    directors: sourceDirectors,
-    movieDirectorRows: currentDirectorsAdminMovieRows
-  })) {
-    renderDirectorsAdminPageError();
-  }
-}
-
-async function loadDirectorsAdminPage({ preserveScroll = false } = {}) {
-  if (!directorsAdminPage) {
-    return;
-  }
-
-  const scrollYBeforeLoad = preserveScroll
-    ? window.scrollY || window.pageYOffset || 0
-    : null;
-
-  try {
-    await ensureDirectorsAdminFrameworkApp();
-  } catch (error) {
-    console.error('Ошибка загрузки framework-интерфейса режиссёров:', error);
-    renderDirectorsAdminPageError();
-    return;
-  }
-
-  if (!shouldUseAuthenticatedUi() || !currentUser?.id) {
-    renderDirectorsAdminPageAuthGate();
-    return;
-  }
-
-  if (!isAdmin) {
-    renderDirectorsAdminPageForbidden();
-    return;
-  }
-
-  if (!preserveScroll) {
-    renderDirectorsAdminPageLoading();
-  }
-
-  try {
-    const [directors, movieDirectorRows] = await Promise.all([
-      fetchAdminPersonRows(),
-      fetchAdminMovieDirectorRows()
-    ]);
-
-    areDirectorsAvailable = true;
-    renderDirectorsAdminPage({
-      directors: directors.map(normalizeDirectorRow).filter(Boolean),
-      movieDirectorRows
-    });
-
-    restoreWindowScrollPositionOnNextFrames(scrollYBeforeLoad);
-  } catch (error) {
-    if (isDirectorsUnavailableError(error)) {
-      areDirectorsAvailable = false;
-      renderDirectorsAdminPageUnavailable();
-      return;
-    }
-
-    console.error('Ошибка загрузки списка режиссёров:', error);
-    renderDirectorsAdminPageError();
-  }
+function loadDirectorsAdminPageController() {
+  directorsAdminPageControllerPromise ??= import(getLazyFeatureModuleUrl('directors-admin-page.js'))
+    .then(module => {
+      directorsAdminPageController = module.createDirectorsAdminPageController({
+        directorsAdminPage, supabaseClient, fetchAllSupabaseRows, fetchAdminPersonRows,
+        loadFrameworkModule: () => import(getLazyFeatureModuleUrl('assets/directors-admin-app.js')),
+        getCurrentUser: () => currentUser,
+        getIsAdmin: () => isAdmin,
+        shouldUseAuthenticatedUi,
+        captureSession: () => getAuthSessionController().captureSession(),
+        hasWarmStartedPageDom: hasWarmStartedSecondaryPageDom,
+        restoreSession, trackEmailConfirmedLoginIfNeeded, bindSharedAuthStateListener,
+        restoreWindowScrollPositionOnNextFrames, openAuthModal, openDirectorModal, openDirectorModalById,
+        normalizeDirectorRow, isDirectorsUnavailableError,
+        setDirectorsAvailable: available => { areDirectorsAvailable = available; },
+        buildDirectorPageUrl, getDirectorDisplayName, getDirectorSecondaryName, getDirectorLifeLabel,
+        getDirectorPlaceholderSvgHtml
+      });
+      return directorsAdminPageController;
+    })
+    .catch(error => { directorsAdminPageControllerPromise = null; throw error; });
+  return directorsAdminPageControllerPromise;
 }
 
 async function initDirectorsAdminPage() {
   beginSecondaryPageWarmStartHydration();
-
   try {
-    if (!hasWarmStartedSecondaryPageDom()) {
-      renderDirectorsAdminPageLoading();
-    }
-    await restoreSession();
-    trackEmailConfirmedLoginIfNeeded();
-    await loadDirectorsAdminPage();
-
-    bindSharedAuthStateListener({
-      onAfterAuthSync: loadDirectorsAdminPage
-    });
+    const controller = await loadDirectorsAdminPageController();
+    await controller.initDirectorsAdminPage();
     persistCurrentSecondaryPageDomSnapshot();
   } finally {
     endSecondaryPageWarmStartHydration();
   }
 }
 
-function getDirectorByIdFromAdminRows(directorId) {
-  const normalizedDirectorId = String(directorId || '').trim();
-
-  return currentDirectorsAdminRows.find(director => String(director.id) === normalizedDirectorId) || null;
+async function loadDirectorsAdminPage(options) {
+  const controller = await loadDirectorsAdminPageController();
+  return controller.loadDirectorsAdminPage(options);
 }
 
 async function openDirectorModalById(directorId) {
@@ -2361,7 +1866,7 @@ async function openDirectorModalById(directorId) {
     return;
   }
 
-  const fallbackDirector = getDirectorByIdFromAdminRows(normalizedDirectorId);
+  const fallbackDirector = directorsAdminPageController?.getDirectorByIdFromAdminRows(normalizedDirectorId);
 
   try {
     const director = await fetchDirectorById(normalizedDirectorId);
@@ -3009,7 +2514,7 @@ async function saveDirectorFromModal(event) {
 
     const existingDirector = directorId
       ? await fetchDirectorById(directorId)
-        || currentDirectorsAdminRows.find(director => String(director.id) === directorId)
+        || directorsAdminPageController?.getDirectorByIdFromAdminRows(directorId)
         || currentDirectorPageData?.director
       : null;
     const sameNameDirector = await findExistingDirectorByNameRu(nameRu, directorId);
@@ -7031,164 +6536,6 @@ function ensureActiveSessionForWrite() {
   return currentUser;
 }
 
-async function syncAutoRelatedMovieAfterAdminSave(movieId) {
-  const normalizedMovieId = String(movieId || '').trim();
-
-  if (!isAdmin || !normalizedMovieId || !supabaseClient?.auth) {
-    return;
-  }
-
-  try {
-    const { data, error } = await supabaseClient.auth.getSession();
-    const accessToken = data?.session?.access_token || '';
-
-    if (error || !accessToken) {
-      return;
-    }
-
-    const response = await fetch(`/admin/auto-related/${encodeURIComponent(normalizedMovieId)}`, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      keepalive: true,
-      method: 'POST'
-    });
-
-    if (!response.ok) {
-      let payload = null;
-
-      try {
-        payload = await response.json();
-      } catch {
-        payload = null;
-      }
-
-      console.warn('Auto-related sync after movie save failed:', payload?.message || response.statusText);
-    }
-  } catch (error) {
-    console.warn('Auto-related sync after movie save failed:', error);
-  }
-}
-
-async function syncAdminAutoRelatedMovie(movieId) {
-  const normalizedMovieId = String(movieId || '').trim();
-
-  if (!isAdmin || !normalizedMovieId || !supabaseClient?.auth) {
-    throw new Error('Админская синхронизация автопохожих недоступна.');
-  }
-
-  const { data, error } = await supabaseClient.auth.getSession();
-  const accessToken = data?.session?.access_token || '';
-
-  if (error || !accessToken) {
-    throw new Error('Не удалось подтвердить активную админскую сессию.');
-  }
-
-  const response = await fetch(`/admin/auto-related/${encodeURIComponent(normalizedMovieId)}`, {
-    cache: 'no-store',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json'
-    },
-    method: 'POST'
-  });
-  let payload = null;
-
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
-
-  if (!response.ok || payload?.ok === false) {
-    throw new Error(payload?.message || 'Не удалось синхронизировать автопохожие.');
-  }
-
-  return payload?.result || null;
-}
-
-async function saveAdminAutoRelatedOverride({
-  action,
-  movieId,
-  relatedMovieId
-} = {}) {
-  const normalizedMovieId = String(movieId || '').trim();
-  const normalizedRelatedMovieId = String(relatedMovieId || '').trim();
-  const normalizedAction = String(action || '').trim();
-
-  if (!isAdmin || !normalizedMovieId || !normalizedRelatedMovieId || !normalizedAction || !supabaseClient?.auth) {
-    throw new Error('Админское управление автопохожими недоступно.');
-  }
-
-  const { data, error } = await supabaseClient.auth.getSession();
-  const accessToken = data?.session?.access_token || '';
-
-  if (error || !accessToken) {
-    throw new Error('Не удалось подтвердить активную админскую сессию.');
-  }
-
-  const response = await fetch('/admin/auto-related/overrides', {
-    body: JSON.stringify({
-      action: normalizedAction,
-      movieId: normalizedMovieId,
-      relatedMovieId: normalizedRelatedMovieId
-    }),
-    cache: 'no-store',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json'
-    },
-    method: 'POST'
-  });
-  let payload = null;
-
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
-
-  if (!response.ok || payload?.ok === false) {
-    throw new Error(payload?.message || 'Не удалось обновить правило автопохожих.');
-  }
-
-  return payload?.result || null;
-}
-
-async function fetchAdminAutoRelatedDiagnostics() {
-  if (!isAdmin || !supabaseClient?.auth) {
-    return null;
-  }
-
-  const { data, error } = await supabaseClient.auth.getSession();
-  const accessToken = data?.session?.access_token || '';
-
-  if (error || !accessToken) {
-    throw new Error('Не удалось подтвердить активную админскую сессию.');
-  }
-
-  const response = await fetch('/admin/auto-related/diagnostics', {
-    cache: 'no-store',
-    headers: {
-      Authorization: `Bearer ${accessToken}`
-    }
-  });
-  let payload = null;
-
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
-
-  if (!response.ok || payload?.ok === false) {
-    throw new Error(payload?.message || 'Не удалось загрузить диагностику автопохожих.');
-  }
-
-  return payload?.result || null;
-}
-
 async function withPendingRequestTimeout(promise, timeoutMs, timeoutMessage) {
   let timeoutId = null;
 
@@ -7809,9 +7156,9 @@ async function loadAccountHeaderController() {
       russianDistributorsAdminSummaryButton: () => buildCompanyAdminPageUrl('russian_distribution')
     },
     actions: {
-      manualSimilarAuditButton: { run: runManualSimilarAudit, label: 'Аудит похожих', busyLabel: 'Готовлю аудит...' },
-      completenessAuditButton: { run: runCompletenessAudit, label: 'Аудит заполненности', busyLabel: 'Готовлю аудит...' },
-      databaseExportButton: { run: exportDatabase, label: 'Экспорт базы', busyLabel: 'Готовлю экспорт...' },
+      manualSimilarAuditButton: { run: () => runAdminAction('runManualSimilarAudit'), label: 'Аудит похожих', busyLabel: 'Готовлю аудит...' },
+      completenessAuditButton: { run: () => runAdminAction('runCompletenessAudit'), label: 'Аудит заполненности', busyLabel: 'Готовлю аудит...' },
+      databaseExportButton: { run: () => runAdminAction('exportDatabase'), label: 'Экспорт базы', busyLabel: 'Готовлю экспорт...' },
       notificationTestButton: { run: runNotificationTestSuite, label: 'Тест уведомлений', busyLabel: 'Готовлю тест...' }
     },
     onImportPickerOpen() {
@@ -8434,17 +7781,24 @@ function ensureMovieUserStateControllerLoaded() {
 
 function getAdminActionToolsContext() {
   return {
+    supabaseClient,
+    fetchAllSupabaseRows,
+    fetchAdminPersonRows,
+    isDirectorsUnavailableError,
+    markDirectorsUnavailable: () => { areDirectorsAvailable = false; },
+    getIsAdmin: () => isAdmin,
+    ensureManualSimilarDataLoaded,
+    hasManualSimilarTable: () => manualSimilarTableAvailable,
+    setActionBusy: (button, busy) => accountHeaderController.setActionBusy(button, busy),
+    closeAuthPopoverMenu,
+    showAppMessage,
     APP_BUILD_VERSION,
     BASE_HORROR_GENRE_NORMALIZED,
     buildMovieCanonicalPath,
-    compareManualSimilarAuditMovies,
     getAllMovies: () => allMovies,
     getManualSimilarMovieIds,
     getManualSimilarMovieLabel,
     getManualSimilarRows: () => allManualSimilarRows,
-    getUniqueMoviePosterUrlCount,
-    groupRowsByMovieId,
-    isEmptyTextArrayLikeField,
     normalizeDirectorRow,
     normalizeSearchText,
     normalizeTextArrayField,
@@ -8455,10 +7809,25 @@ function getAdminActionToolsContext() {
 function loadAdminActionTools() {
   if (!adminActionToolsPromise) {
     adminActionToolsPromise = import(getLazyFeatureModuleUrl('admin-actions.js'))
-      .then(module => module.createAdminActionTools(getAdminActionToolsContext()));
+      .then(module => module.createAdminActionTools(getAdminActionToolsContext()))
+      .catch(error => {
+        adminActionToolsPromise = null;
+        throw error;
+      });
   }
 
   return adminActionToolsPromise;
+}
+
+async function runAdminAction(action, ...args) {
+  if (!isAdmin) return;
+  try {
+    const tools = await loadAdminActionTools();
+    await tools[action](...args);
+  } catch (error) {
+    console.error('Ошибка загрузки инструментов редактора:', error);
+    showAppMessage('Не удалось загрузить инструменты редактора.', 'error', true);
+  }
 }
 
 function loadPersonPlaceholderTools() {
@@ -12925,7 +12294,7 @@ async function addMovie(movieEditor) {
   });
 
   if (createResult?.insertedMovie?.id) {
-    void syncAutoRelatedMovieAfterAdminSave(createResult.insertedMovie.id);
+    void runAdminAction('syncAutoRelatedMovieAfterAdminSave', createResult.insertedMovie.id);
   }
 
   return createResult;
@@ -13002,7 +12371,7 @@ async function updateMovie(movieEditor) {
   }
 
   if (movieId && updateResult?.updateSavePlan?.hasAnyChanges && !updateResult?.validationFailed && !updateResult?.missingMovie) {
-    void syncAutoRelatedMovieAfterAdminSave(movieId);
+    void runAdminAction('syncAutoRelatedMovieAfterAdminSave', movieId);
   }
 
   return updateResult;

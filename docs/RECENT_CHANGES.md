@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Keep editor code out of the public app entry
+
+- The editor center and on-demand header actions load their reports, Supabase reads and auto-related requests from `admin-actions.js`. The `/directors` page loads its list controller separately from the public person page and reuses the same Preact island. The shared entry keeps the auth bridge and lazy dispatch for editing actions.
+
 ## 2026-12-06 — Load movie discussions in one read
 
 - The detail page reads reviews, comments, their public author profiles, author ratings, and per-viewer like summaries in a single request. A mutation refreshes its own section. The read uses the existing database policies. Install `tools/movie-discussion.sql` before deploying the client.

@@ -23,6 +23,7 @@ export const clientJsAssets = [
   "catalog-url-state.js",
   "company-pages.js",
   "director-page.js",
+  "directors-admin-page.js",
   "editor-page.js",
   "following-page.js",
   "letterboxd-import.js",

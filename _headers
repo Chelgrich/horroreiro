@@ -65,6 +65,9 @@
 /director-page.js
   Cache-Control: public, max-age=0, must-revalidate
 
+/directors-admin-page.js
+  Cache-Control: public, max-age=0, must-revalidate
+
 /editor-page.js
   Cache-Control: public, max-age=0, must-revalidate
 

@@ -656,6 +656,8 @@ async function checkStaticGuards() {
   const userPageJs = await readText('user-page.js');
   const directorsAdminSource = await readText('src/directors-admin-app.jsx');
   const directorsAdminBuiltJs = await readText('assets/directors-admin-app.js');
+  const directorsAdminPageJs = await readText('directors-admin-page.js');
+  const adminActionsJs = await readText('admin-actions.js');
   const movieCompaniesSetupSql = await readText('movie-companies-setup.sql');
 
   assert(
@@ -1248,6 +1250,14 @@ async function checkStaticGuards() {
       !directorsAdminSource.includes("transformedUrl.searchParams.set('height'") &&
       !directorsAdminSource.includes("transformedUrl.searchParams.set('resize', 'cover')"),
     'src/directors-admin-app.jsx: director admin avatar transforms must use width + resize=contain without square cover crop'
+  );
+  assert(
+    appJs.includes("import(getLazyFeatureModuleUrl('directors-admin-page.js'))") &&
+      !appJs.includes('function renderDirectorsAdminFrameworkState(') &&
+      directorsAdminPageJs.includes('function renderDirectorsAdminFrameworkState(') &&
+      !appJs.includes('function fetchAdminAutoRelatedDiagnostics(') &&
+      adminActionsJs.includes('function fetchAdminAutoRelatedDiagnostics('),
+    'Only the editor modules should contain the editing pages’ state and data reads'
   );
   assert(
     directorsAdminSource.includes('data-directors-admin-action="edit"') &&

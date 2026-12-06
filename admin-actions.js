@@ -81,10 +81,7 @@ function isNotificationTestFunctionMissingError(error) {
 }
 
 export function createAdminActionTools(context = {}) {
-  const compareMovies = context.compareManualSimilarAuditMovies;
-  const groupRowsByMovieId = context.groupRowsByMovieId;
-  const isEmptyTextArrayLikeField = context.isEmptyTextArrayLikeField;
-  const getUniqueMoviePosterUrlCount = context.getUniqueMoviePosterUrlCount;
+  const compareMovies = compareManualSimilarAuditMovies;
   const normalizeTextArrayField = context.normalizeTextArrayField;
   const parseLineOrCommaSeparatedValues = context.parseLineOrCommaSeparatedValues;
   const normalizeSearchText = context.normalizeSearchText;
@@ -94,6 +91,454 @@ export function createAdminActionTools(context = {}) {
   const getManualSimilarMovieIds = context.getManualSimilarMovieIds;
   const getAllMovies = context.getAllMovies;
   const getManualSimilarRows = context.getManualSimilarRows;
+
+  const {
+    supabaseClient, fetchAllSupabaseRows, fetchAdminPersonRows, isDirectorsUnavailableError, markDirectorsUnavailable,
+    getIsAdmin, ensureManualSimilarDataLoaded, hasManualSimilarTable, setActionBusy, closeAuthPopoverMenu, showAppMessage
+  } = context;
+  let isManualSimilarAuditRunning = false;
+  let isCompletenessAuditRunning = false;
+  let isDatabaseExportRunning = false;
+
+  function compareManualSimilarAuditMovies(firstMovie, secondMovie) {
+    const firstReleaseYear = Number(firstMovie?.release_year || firstMovie?.year || 0);
+    const secondReleaseYear = Number(secondMovie?.release_year || secondMovie?.year || 0);
+
+    if (firstReleaseYear !== secondReleaseYear) {
+      return secondReleaseYear - firstReleaseYear;
+    }
+
+    const firstReleaseMonth = Number(firstMovie?.release_month || 0);
+    const secondReleaseMonth = Number(secondMovie?.release_month || 0);
+
+    if (firstReleaseMonth !== secondReleaseMonth) {
+      return secondReleaseMonth - firstReleaseMonth;
+    }
+
+    return getManualSimilarMovieLabel(firstMovie).localeCompare(
+      getManualSimilarMovieLabel(secondMovie),
+      'ru'
+    );
+  }
+
+  const ADMIN_COMPLETENESS_MOVIE_SELECT = `
+    id,
+    slug,
+    title,
+    year,
+    release_year,
+    release_month,
+    production,
+    distribution,
+    russian_distribution,
+    poster_url,
+    kinopoisk_url,
+    trailer_url
+  `;
+
+  async function fetchAdminMovieRows() {
+    return fetchAllSupabaseRows(() => (
+      supabaseClient
+        .from('movies')
+        .select('*')
+        .order('title', { ascending: true })
+        .order('year', { ascending: true })
+    ));
+  }
+
+  async function fetchAdminCompletenessMovieRows() {
+    return fetchAllSupabaseRows(() => (
+      supabaseClient
+        .from('movies')
+        .select(ADMIN_COMPLETENESS_MOVIE_SELECT)
+        .order('title', { ascending: true })
+        .order('year', { ascending: true })
+    ));
+  }
+
+  async function fetchAdminMoviePosterImageRows() {
+    return fetchAllSupabaseRows(() => (
+      supabaseClient
+        .from('movie_poster_images')
+        .select('*')
+        .order('movie_id', { ascending: true })
+        .order('position', { ascending: true })
+    ));
+  }
+
+  async function fetchAdminMovieGenreRows() {
+    return fetchAllSupabaseRows(() => (
+      supabaseClient
+        .from('movie_genres')
+        .select('*, genres (*)')
+        .order('movie_id', { ascending: true })
+        .order('position', { ascending: true })
+    ));
+  }
+
+  async function fetchAdminMovieCountryRows() {
+    return fetchAllSupabaseRows(() => (
+      supabaseClient
+        .from('movie_countries')
+        .select('*, countries (*)')
+        .order('movie_id', { ascending: true })
+    ));
+  }
+
+  async function fetchAdminManualSimilarRows() {
+    return fetchAllSupabaseRows(() => (
+      supabaseClient
+        .from('movie_manual_similar')
+        .select('*')
+        .order('movie_id', { ascending: true })
+        .order('position', { ascending: true })
+    ));
+  }
+
+  function groupRowsByMovieId(rows = []) {
+    return (Array.isArray(rows) ? rows : []).reduce((groupedRows, row) => {
+      const movieId = String(row?.movie_id || '').trim();
+
+      if (!movieId) {
+        return groupedRows;
+      }
+
+      if (!groupedRows.has(movieId)) {
+        groupedRows.set(movieId, []);
+      }
+
+      groupedRows.get(movieId).push(row);
+      return groupedRows;
+    }, new Map());
+  }
+
+  function isEmptyTextArrayLikeField(value) {
+    if (Array.isArray(value)) {
+      return normalizeTextArrayField(value).length === 0;
+    }
+
+    return !String(value || '').trim();
+  }
+
+  function getUniqueMoviePosterUrlCount(movie, posterRows = []) {
+    const urls = new Set();
+    const primaryPosterUrl = String(movie?.poster_url || '').trim();
+
+    if (primaryPosterUrl) {
+      urls.add(primaryPosterUrl);
+    }
+
+    posterRows.forEach(row => {
+      const imageUrl = String(row?.image_url || '').trim();
+
+      if (imageUrl) {
+        urls.add(imageUrl);
+      }
+    });
+
+    return urls.size;
+  }
+
+  async function runManualSimilarAudit() {
+    if (!getIsAdmin() || isManualSimilarAuditRunning) {
+      return;
+    }
+
+    isManualSimilarAuditRunning = true;
+    setActionBusy('manualSimilarAuditButton', true);
+
+    closeAuthPopoverMenu();
+    showAppMessage('Готовлю аудит похожих фильмов...', 'info');
+
+    try {
+      await ensureManualSimilarDataLoaded({ ensureMovies: true });
+
+      if (!hasManualSimilarTable()) {
+        showAppMessage('Аудит похожих недоступен: таблица movie_manual_similar не найдена.', 'error', true);
+        return;
+      }
+
+      const report = buildManualSimilarAuditReport();
+      const filename = `horroreiro-manual-similar-audit-${getDateStamp()}.txt`;
+
+      downloadTextFile(filename, report.text);
+      showAppMessage(getManualSimilarAuditSummaryMessage(report.summary), 'success', false, {
+        showAction: true
+      });
+    } catch (error) {
+      console.error('Ошибка аудита похожих фильмов:', error);
+      showAppMessage(`Ошибка аудита похожих: ${error.message || 'смотри консоль F12.'}`, 'error', true);
+    } finally {
+      isManualSimilarAuditRunning = false;
+      setActionBusy('manualSimilarAuditButton', false);
+    }
+  }
+
+  async function runCompletenessAudit() {
+    if (!getIsAdmin() || isCompletenessAuditRunning) {
+      return;
+    }
+
+    isCompletenessAuditRunning = true;
+    setActionBusy('completenessAuditButton', true);
+    closeAuthPopoverMenu();
+    showAppMessage('Готовлю аудит заполненности...', 'info');
+
+    try {
+      const [movies, posterRows] = await Promise.all([
+        fetchAdminCompletenessMovieRows(),
+        fetchAdminMoviePosterImageRows()
+      ]);
+      const report = buildCompletenessAuditReport(movies, posterRows);
+      const filename = `horroreiro-completeness-audit-${getDateStamp()}.txt`;
+
+      downloadTextFile(filename, report.text);
+      showAppMessage(getCompletenessAuditSummaryMessage(report.summary), 'success', false, {
+        showAction: true
+      });
+    } catch (error) {
+      console.error('Ошибка аудита заполненности:', error);
+      showAppMessage(`Ошибка аудита заполненности: ${error.message || 'смотри консоль F12.'}`, 'error', true);
+    } finally {
+      isCompletenessAuditRunning = false;
+      setActionBusy('completenessAuditButton', false);
+    }
+  }
+
+  async function exportDatabase() {
+    if (!getIsAdmin() || isDatabaseExportRunning) {
+      return;
+    }
+
+    isDatabaseExportRunning = true;
+    setActionBusy('databaseExportButton', true);
+    closeAuthPopoverMenu();
+    showAppMessage('Готовлю экспорт базы...', 'info');
+
+    try {
+      const [
+        movies,
+        movieGenres,
+        movieCountries,
+        posterImages,
+        manualSimilarRows,
+        people,
+        moviePeople
+      ] = await Promise.all([
+        fetchAdminMovieRows(),
+        fetchAdminMovieGenreRows(),
+        fetchAdminMovieCountryRows(),
+        fetchAdminMoviePosterImageRows(),
+        fetchAdminManualSimilarRows(),
+        fetchAdminPersonRows().catch(error => {
+          if (isDirectorsUnavailableError(error)) {
+            markDirectorsUnavailable();
+            return [];
+          }
+
+          throw error;
+        }),
+        fetchAdminMoviePeopleRows().catch(error => {
+          if (isDirectorsUnavailableError(error)) {
+            markDirectorsUnavailable();
+            return [];
+          }
+
+          throw error;
+        })
+      ]);
+      const payload = buildDatabaseExportPayload({
+        movies,
+        movieGenres,
+        movieCountries,
+        posterImages,
+        manualSimilarRows,
+        people,
+        moviePeople
+      });
+      const filename = `horroreiro-database-export-${getDateStamp()}.json`;
+
+      downloadJsonFile(filename, payload);
+      showAppMessage(`Экспорт базы готов: ${payload.counts.movies} фильмов.`, 'success', false, {
+        showAction: true
+      });
+    } catch (error) {
+      console.error('Ошибка экспорта базы:', error);
+      showAppMessage(`Ошибка экспорта базы: ${error.message || 'смотри консоль F12.'}`, 'error', true);
+    } finally {
+      isDatabaseExportRunning = false;
+      setActionBusy('databaseExportButton', false);
+    }
+  }
+
+  async function fetchAdminMoviePeopleRows() {
+    return fetchAllSupabaseRows(() => (
+      supabaseClient
+        .from('movie_people')
+        .select('movie_id, person_id, role, position')
+        .order('role', { ascending: true })
+        .order('person_id', { ascending: true })
+        .order('position', { ascending: true })
+    ));
+  }
+
+  async function syncAutoRelatedMovieAfterAdminSave(movieId) {
+    const normalizedMovieId = String(movieId || '').trim();
+
+    if (!getIsAdmin() || !normalizedMovieId || !supabaseClient?.auth) {
+      return;
+    }
+
+    try {
+      const { data, error } = await supabaseClient.auth.getSession();
+      const accessToken = data?.session?.access_token || '';
+
+      if (error || !accessToken) {
+        return;
+      }
+
+      const response = await fetch(`/admin/auto-related/${encodeURIComponent(normalizedMovieId)}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        keepalive: true,
+        method: 'POST'
+      });
+
+      if (!response.ok) {
+        let payload = null;
+
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+
+        console.warn('Auto-related sync after movie save failed:', payload?.message || response.statusText);
+      }
+    } catch (error) {
+      console.warn('Auto-related sync after movie save failed:', error);
+    }
+  }
+
+  async function syncAdminAutoRelatedMovie(movieId) {
+    const normalizedMovieId = String(movieId || '').trim();
+
+    if (!getIsAdmin() || !normalizedMovieId || !supabaseClient?.auth) {
+      throw new Error('Админская синхронизация автопохожих недоступна.');
+    }
+
+    const { data, error } = await supabaseClient.auth.getSession();
+    const accessToken = data?.session?.access_token || '';
+
+    if (error || !accessToken) {
+      throw new Error('Не удалось подтвердить активную админскую сессию.');
+    }
+
+    const response = await fetch(`/admin/auto-related/${encodeURIComponent(normalizedMovieId)}`, {
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      method: 'POST'
+    });
+    let payload = null;
+
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok || payload?.ok === false) {
+      throw new Error(payload?.message || 'Не удалось синхронизировать автопохожие.');
+    }
+
+    return payload?.result || null;
+  }
+
+  async function saveAdminAutoRelatedOverride({
+    action,
+    movieId,
+    relatedMovieId
+  } = {}) {
+    const normalizedMovieId = String(movieId || '').trim();
+    const normalizedRelatedMovieId = String(relatedMovieId || '').trim();
+    const normalizedAction = String(action || '').trim();
+
+    if (!getIsAdmin() || !normalizedMovieId || !normalizedRelatedMovieId || !normalizedAction || !supabaseClient?.auth) {
+      throw new Error('Админское управление автопохожими недоступно.');
+    }
+
+    const { data, error } = await supabaseClient.auth.getSession();
+    const accessToken = data?.session?.access_token || '';
+
+    if (error || !accessToken) {
+      throw new Error('Не удалось подтвердить активную админскую сессию.');
+    }
+
+    const response = await fetch('/admin/auto-related/overrides', {
+      body: JSON.stringify({
+        action: normalizedAction,
+        movieId: normalizedMovieId,
+        relatedMovieId: normalizedRelatedMovieId
+      }),
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      method: 'POST'
+    });
+    let payload = null;
+
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok || payload?.ok === false) {
+      throw new Error(payload?.message || 'Не удалось обновить правило автопохожих.');
+    }
+
+    return payload?.result || null;
+  }
+
+  async function fetchAdminAutoRelatedDiagnostics() {
+    if (!getIsAdmin() || !supabaseClient?.auth) {
+      return null;
+    }
+
+    const { data, error } = await supabaseClient.auth.getSession();
+    const accessToken = data?.session?.access_token || '';
+
+    if (error || !accessToken) {
+      throw new Error('Не удалось подтвердить активную админскую сессию.');
+    }
+
+    const response = await fetch('/admin/auto-related/diagnostics', {
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${accessToken}`
+      }
+    });
+    let payload = null;
+
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok || payload?.ok === false) {
+      throw new Error(payload?.message || 'Не удалось загрузить диагностику автопохожих.');
+    }
+
+    return payload?.result || null;
+  }
 
   function getManualSimilarAuditMovieLabel(movie) {
     const title = getManualSimilarMovieLabel(movie);
@@ -568,6 +1013,19 @@ export function createAdminActionTools(context = {}) {
   }
 
   return {
+    compareManualSimilarAuditMovies,
+    fetchAdminCompletenessMovieRows,
+    fetchAdminMoviePosterImageRows,
+    fetchAdminAutoRelatedDiagnostics,
+    saveAdminAutoRelatedOverride,
+    syncAdminAutoRelatedMovie,
+    syncAutoRelatedMovieAfterAdminSave,
+    groupRowsByMovieId,
+    isEmptyTextArrayLikeField,
+    getUniqueMoviePosterUrlCount,
+    runManualSimilarAudit,
+    runCompletenessAudit,
+    exportDatabase,
     buildCompletenessAuditReport,
     buildDatabaseExportPayload,
     buildManualSimilarAuditReport,
