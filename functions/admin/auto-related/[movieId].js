@@ -90,6 +90,7 @@ export async function onRequestPost(context) {
       config,
       force: true,
       movieId,
+      retryFailedProviders: new URL(request.url).searchParams.get('retryFailed') === '1',
       write: true
     });
 

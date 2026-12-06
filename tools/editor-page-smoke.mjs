@@ -51,7 +51,10 @@ const controller = createEditorPageController({
   fetchAdminCompletenessMovieRows: async () => movieRows,
   fetchAdminMoviePosterImageRows: async () => [],
   fetchAdminAutoRelatedDiagnostics: () => new Promise((resolve, reject) => diagnostics.push({ resolve, reject })),
-  syncAdminAutoRelatedMovie: async movieId => ({ providers: syncResults.get(movieId) }),
+  syncAdminAutoRelatedMovie: async movieId => ({
+    providers: movieId === 'retry' ? syncResults.get('partial').slice(1) : syncResults.get(movieId),
+    retriedFailedProviders: movieId === 'retry'
+  }),
   showAppMessage: (text, type) => syncMessages.push({ text, type }),
   groupRowsByMovieId: () => new Map()
 });
@@ -140,6 +143,9 @@ assert.match(partialSync.text, /Trakt \(HTTP 503\)/);
 assert.match(partialSync.text, /Рекомендации сохранены/);
 assert.equal((await clickSync({ editorAction: 'auto-related-sync', movieId: 'healthy' })).type, 'success');
 assert.equal((await clickSync({ editorAction: 'auto-related-sync', movieId: 'failed' })).type, 'error');
+const failedRetry = await clickSync({ editorAction: 'auto-related-sync', movieId: 'retry' });
+assert.equal(failedRetry.type, 'info');
+assert.match(failedRetry.text, /Trakt \(HTTP 503\)/);
 
 const pairSync = await clickSync({ editorAction: 'auto-related-sync-pair', sourceMovieId: 'healthy', targetMovieId: 'partial' });
 assert.equal(pairSync.type, 'info');

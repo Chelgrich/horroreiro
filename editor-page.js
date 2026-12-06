@@ -667,6 +667,9 @@ export function createEditorPageController(context = {}) {
   }
 
   function renderEditorAutoRelatedLowCoverageItem(item = {}, { canSync = true } = {}) {
+    const hasFailedProvider = item.providers?.some(provider => provider.error);
+    const hasWorkingProvider = item.providers?.some(provider => provider.successAt && !provider.error);
+    const syncLabel = hasFailedProvider && hasWorkingProvider ? 'Повторить сбойную синхронизацию' : 'Синхронизировать';
     const metaParts = [
       `${formatEditorAutoRelatedInteger(item.relatedCount)} похожих`,
       item.lastSuccessAt
@@ -684,7 +687,7 @@ export function createEditorPageController(context = {}) {
         ${renderEditorAutoRelatedProviderPills(item.providers)}
         ${item.syncError ? `<span class="editor-page-auto-related-error">${escapeHtml(item.syncError)}</span>` : ''}
         </a>
-        ${renderEditorAutoRelatedSyncButton(item.id, 'Синхронизировать', { canSync })}
+        ${renderEditorAutoRelatedSyncButton(item.id, syncLabel, { canSync })}
       </article>
     `;
   }
@@ -1093,7 +1096,7 @@ export function createEditorPageController(context = {}) {
       const result = await syncAdminAutoRelatedMovie(normalizedMovieId);
       const providers = result?.providers || [];
       const failedProviders = providers.filter(provider => provider.status !== 'success');
-      const hasSuccess = providers.some(provider => provider.status === 'success');
+      const hasSuccess = result?.retriedFailedProviders || providers.some(provider => provider.status === 'success');
       const outcome = hasSuccess ? (failedProviders.length ? 'partial' : 'success') : 'error';
 
       syncingAutoRelatedMovieIds.delete(normalizedMovieId);
@@ -1104,7 +1107,9 @@ export function createEditorPageController(context = {}) {
         }).join(', ');
 
         if (outcome === 'success') {
-          showAppMessage('Автопохожие синхронизированы.', 'success', true);
+          showAppMessage(result?.retriedFailedProviders
+            ? 'Сбойный провайдер синхронизирован. Автопохожие обновлены.'
+            : 'Автопохожие синхронизированы.', 'success', true);
         } else if (outcome === 'partial') {
           showAppMessage(`Автопохожие синхронизированы частично. Ошибка: ${failures}. Рекомендации сохранены.`, 'info', true);
         } else {

@@ -436,7 +436,7 @@ export function createAdminActionTools(context = {}) {
       throw new Error('Не удалось подтвердить активную админскую сессию.');
     }
 
-    const response = await fetch(`/admin/auto-related/${encodeURIComponent(normalizedMovieId)}`, {
+    const response = await fetch(`/admin/auto-related/${encodeURIComponent(normalizedMovieId)}?retryFailed=1`, {
       cache: 'no-store',
       headers: {
         Authorization: `Bearer ${accessToken}`,

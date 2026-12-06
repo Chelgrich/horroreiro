@@ -670,6 +670,53 @@ async function checkSingleMovieSyncRunner() {
   assert.equal(replacementCalls[0].evidenceRows[0].target_movie_id, 'target-movie');
   assert.deepEqual(new Set(partialResult.savedRelatedRows.map(row => row.related_movie_id)),
     new Set(['target-movie', 'previous-trakt-target']));
+
+  calls.length = 0;
+  const providerCalls = [];
+  let retryFails = false;
+  const retryOptions = {
+    adapter: {
+      ...adapter,
+      async fetchRecommendationSyncStates() {
+        return [partialResult.syncStatePatch];
+      },
+      async fetchRecommendationEvidenceForMovie(movieId) {
+        if (movieId !== 'source-movie') return adapter.fetchRecommendationEvidenceForMovie(movieId);
+        return partialResult.evidenceRows;
+      }
+    },
+    config: readAutoRelatedConfig({ AUTO_RELATED_MOVIES: 'true' }),
+    providers: providers.map(provider => ({
+      ...provider,
+      async getRecommendations() {
+        providerCalls.push(provider.name);
+        if (retryFails) throw new Error('Provider still unavailable');
+        return [];
+      }
+    })),
+    retryFailedProviders: true,
+    slug: 'source-slug',
+    write: true
+  };
+  const retryResult = await syncOneAutoRelatedMovie(retryOptions);
+
+  assert.deepEqual(providerCalls, ['trakt_related']);
+  assert.equal(retryResult.retriedFailedProviders, true);
+  assert.equal(retryResult.syncStatePatch.recommendations_last_error, null);
+  assert.equal(retryResult.syncStatePatch.tmdb_last_success_at, undefined);
+  assert.equal(retryResult.savedRelatedRows[0].related_movie_id, 'target-movie');
+  assert.deepEqual(calls.filter(call => call.type === 'replace').map(call => call.provider), ['trakt_related']);
+
+  calls.length = 0;
+  providerCalls.length = 0;
+  retryFails = true;
+  const failedRetry = await syncOneAutoRelatedMovie(retryOptions);
+  assert.deepEqual(providerCalls, ['trakt_related']);
+  assert.equal(failedRetry.syncStatePatch.recommendations_last_success_at,
+    partialResult.syncStatePatch.recommendations_last_success_at);
+  assert.equal(failedRetry.syncStatePatch.recommendations_last_error, 'trakt_related: Provider still unavailable');
+  assert.equal(failedRetry.relatedWritten, false);
+  assert.deepEqual(calls.map(call => call.type), ['sync-state']);
 }
 
 async function checkBatchSyncRunner() {

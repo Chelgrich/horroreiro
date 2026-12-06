@@ -204,7 +204,7 @@ function getProviderResultSummary(result) {
   });
 }
 
-function getSyncStatePatch(sourceMovie, providerMovie, providerResults, nowIso) {
+function getSyncStatePatch(sourceMovie, providerMovie, providerResults, nowIso, previousSuccessAt = null) {
   const externalIds = {
     ...getMovieExternalIds(sourceMovie),
     ...getMovieExternalIds(providerMovie)
@@ -218,7 +218,7 @@ function getSyncStatePatch(sourceMovie, providerMovie, providerResults, nowIso) 
     imdb_id: externalIds.imdb || null,
     movie_id: sourceMovie.id,
     recommendations_last_error: errors.length ? errors.join('; ') : null,
-    recommendations_last_success_at: hasSuccess ? nowIso : null,
+    recommendations_last_success_at: hasSuccess ? nowIso : previousSuccessAt,
     recommendations_last_synced_at: nowIso,
     tmdb_id: externalIds.tmdb || null,
     trakt_id: externalIds.trakt || null,
@@ -246,7 +246,7 @@ async function resolveProviderMovieIds(provider, providerMovie) {
 }
 
 async function syncOneAutoRelatedMovieWithContext(context, options = {}) {
-  const { adapter, config, matchIndex, providers } = context;
+  const { adapter, config, matchIndex, providers, syncStateRows } = context;
   const write = Boolean(options.write);
   const force = Boolean(options.force);
 
@@ -263,13 +263,31 @@ async function syncOneAutoRelatedMovieWithContext(context, options = {}) {
     throw new Error(`Source movie not found in match index (${identity}).`);
   }
 
+  const previousState = options.retryFailedProviders
+    ? syncStateRows.find(row => row?.movie_id === sourceMovie.id)
+    : null;
+  const providerFields = Object.entries(PROVIDER_SYNC_FIELDS);
+  const failedProviders = providerFields.filter(([, fields]) => previousState?.[fields.error]);
+  const hasSavedSuccess = providerFields.some(([, fields]) => (
+    previousState?.[fields.lastSuccessAt] && !previousState[fields.error]
+  ));
+  const retriedFailedProviders = hasSavedSuccess && failedProviders.length > 0;
+  const providersToRun = retriedFailedProviders
+    ? providers.filter(provider => failedProviders.some(([name]) => name === provider.name))
+    : providers;
+  if (retriedFailedProviders && !providersToRun.length) {
+    throw new Error('Провайдер с ошибкой синхронизации не настроен.');
+  }
+
   return syncResolvedAutoRelatedMovie({
     adapter,
     config,
     force,
     matchIndex,
     nowIso,
-    providers,
+    previousSuccessAt: retriedFailedProviders ? previousState.recommendations_last_success_at : null,
+    providers: providersToRun,
+    retriedFailedProviders,
     sourceMovie,
     write
   });
@@ -302,7 +320,9 @@ async function syncResolvedAutoRelatedMovie(options = {}) {
     force,
     matchIndex,
     nowIso,
+    previousSuccessAt,
     providers,
+    retriedFailedProviders = false,
     sourceMovie,
     write
   } = options;
@@ -350,7 +370,7 @@ async function syncResolvedAutoRelatedMovie(options = {}) {
     }
   }
 
-  const syncStatePatch = getSyncStatePatch(sourceMovie, providerMovie, providerResults, nowIso);
+  const syncStatePatch = getSyncStatePatch(sourceMovie, providerMovie, providerResults, nowIso, previousSuccessAt);
   const existingEvidenceRows = typeof adapter.fetchRecommendationEvidenceForMovie === 'function'
     ? await adapter.fetchRecommendationEvidenceForMovie(sourceMovie.id)
     : [];
@@ -371,9 +391,9 @@ async function syncResolvedAutoRelatedMovie(options = {}) {
   });
   let materializedRows = [];
   let touchedMaterializedRows = [];
+  const relatedWritten = write && (!retriedFailedProviders || successfulProviders.length > 0);
 
-  if (write) {
-    await adapter.upsertRecommendationSyncState(syncStatePatch);
+  if (relatedWritten) {
     materializedRows = typeof adapter.replaceRelatedRows === 'function'
       ? await adapter.replaceRelatedRows(sourceMovie.id, relatedRows)
       : [];
@@ -394,12 +414,16 @@ async function syncResolvedAutoRelatedMovie(options = {}) {
       ));
     }
   }
+  if (write) {
+    await adapter.upsertRecommendationSyncState(syncStatePatch);
+  }
 
   return {
     dryRun: !write,
     evidenceRows,
     matchIndex: getMatchIndexSummary(matchIndex),
     providers: providerResults.map(getProviderResultSummary),
+    retriedFailedProviders,
     sourceMovie: {
       id: sourceMovie.id,
       imdb: sourceMovie.imdb || null,
@@ -410,7 +434,7 @@ async function syncResolvedAutoRelatedMovie(options = {}) {
       year: sourceMovie.year
     },
     relatedRows,
-    relatedWritten: write,
+    relatedWritten,
     savedRelatedRows: materializedRows,
     syncStatePatch,
     syncStateWritten: write,
@@ -579,6 +603,7 @@ export function formatAutoRelatedSyncSummary(result) {
     evidenceRows: result.evidenceRows.length,
     matchIndex: result.matchIndex,
     providers: result.providers,
+    retriedFailedProviders: result.retriedFailedProviders,
     relatedRows: result.relatedRows.length,
     relatedWritten: result.relatedWritten,
     sourceMovie: result.sourceMovie,

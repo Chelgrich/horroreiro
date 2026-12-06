@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Retry only the failed provider after a partial auto-related sync
+
+- Editor sync requests use saved per-provider results to retry only the failed provider after a partial success. Retrying preserves the other provider's evidence and status. If the retry fails again, existing related rows remain in place. Background syncs after a movie edit still refresh all configured providers.
+
 ## 2026-12-06 — Report partial auto-related sync in the editor
 
 - The editor uses the returned provider statuses for single, pair and batch sync messages. A partial result identifies failed providers for a single movie and is counted separately in a batch. Successful providers still save their results; cached results from failed providers remain available for scoring.
