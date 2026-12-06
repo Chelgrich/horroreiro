@@ -1290,6 +1290,7 @@ function getDirectorPageControllerContext() {
     hasWarmStartedPageDom: hasWarmStartedSecondaryPageDom,
     shouldUseAuthenticatedUi,
     restoreSession,
+    captureSession: () => getAuthSessionController().captureSession(),
     trackEmailConfirmedLoginIfNeeded,
     bindSharedAuthStateListener,
     escapeHtml,
@@ -1342,9 +1343,13 @@ function getDirectorPageControllerContext() {
       getRootElement: () => directorPage
     }),
     openDirectorModalById,
-    fetchMovieRatings,
-    fetchCurrentUserRatings,
-    fetchMovieWatchlist,
+    fetchFilmographyRatingStats: (movieIds, isCurrent) => fetchMovieRatingStats(null, null, { movieIds, isCurrent }),
+    updateMovieCardRating: card => getCatalogCardController().updateMovieCardRating(card),
+    updateMountedMovieCard: (card, replacement) => getCatalogCardController().updateMountedMovieCard(card, replacement),
+    loadCatalogUserCollection,
+    getCatalogUserCardStateByMovieId,
+    getChangedCatalogUserCardMovieIds,
+    persistCurrentSecondaryPageDomSnapshot,
     loadPersonPlaceholderTools
   };
 }
@@ -7250,7 +7255,7 @@ function loadAuthSessionController() {
           supabaseClient, withAuthRequestTimeout, getCurrentUser: () => currentUser,
           setCurrentSessionUser, loadCurrentSessionData,
           reloadUserCollections: () => {
-            if (isCatalogPage()) {
+            if (isCatalogPage() || isDirectorPage()) {
               catalogUserCollections = createCatalogUserCollections();
               return;
             }
@@ -7471,7 +7476,10 @@ function getCatalogCardControllerContext() {
     getCatalogMovieCardLinksHtml,
     getMovieAverageRating,
     getMovieVotesCount,
-    areRatingStatsPending: movieId => areInitialCatalogRatingStatsPending() && !hasConfirmedMovieRatingStats(movieId),
+    areRatingStatsPending: movieId => (
+      (areInitialCatalogRatingStatsPending() || directorPageController?.isRatingStatsPending(movieId)) &&
+      !hasConfirmedMovieRatingStats(movieId)
+    ),
     hasConfirmedMovieRatingStats,
     getVotesLabel,
     getCatalogProfileRatingHtml,
@@ -10524,7 +10532,7 @@ async function loadDeferredCatalogUserState(movieIds = getRenderedCatalogMovieId
 }
 
 async function ensureCatalogCardUserState(movieId, needsWatchlist = true) {
-  if (!isCatalogPage() || !shouldUseAuthenticatedUi()) return true;
+  if ((!isCatalogPage() && !isDirectorPage()) || !shouldUseAuthenticatedUi()) return true;
   const { isCurrent } = getAuthSessionController().captureSession();
   const ids = [String(movieId)];
   const required = needsWatchlist ? ['ratings', 'watchlist'] : ['ratings'];
@@ -10565,7 +10573,7 @@ async function fetchMovieRatingStats(summaryRevision = null, sharedSummary = nul
     .select('movie_id, average_rating, votes_count, rating_sum');
   const request = createRatingStatsRequest(isCurrent);
   const { data, error } = cachedRows ? { data: cachedRows }
-    : movieIds ? await request(() => makeQuery().in('movie_id', movieIds))
+    : movieIds ? await fetchSupabaseIdBatches(movieIds, ids => request(() => makeQuery().in('movie_id', ids)))
     : await fetchAllSupabaseRowsResult(() => makeQuery().order('movie_id', { ascending: true }), request);
 
   if (!isCurrent()) return;
@@ -12670,6 +12678,12 @@ function rerenderCatalogWithFallback(
     return;
   }
 
+  if (isDirectorPage() && directorPageController) {
+    directorPageController.refreshMovieCard(movieId);
+    persistCurrentSecondaryPageDomSnapshot();
+    return;
+  }
+
   if (shouldRenderFullCatalog) {
     rerenderCatalogAfterDataReload(movieId);
   } else {
@@ -12761,14 +12775,18 @@ async function removeUserMovieRating(movieId) {
 async function getMovieUserStateControllerForRating(movieId) {
   const { isCurrent } = getAuthSessionController().captureSession();
   const [statsReady, userStateReady, controller] = await Promise.all([
-    waitForInitialCatalogRatingState(),
+    waitForInitialCatalogRatingState(movieId),
     ensureCatalogCardUserState(movieId, false),
     ensureMovieUserStateControllerLoaded()
   ]);
   if (statsReady && userStateReady && isCurrent()) return controller;
 }
 
-async function waitForInitialCatalogRatingState() {
+async function waitForInitialCatalogRatingState(movieId) {
+  if (directorPageController) {
+    await directorPageController.waitForRatingStats(movieId);
+    return true;
+  }
   const ratingLoad = initialCatalogRatingLoad;
   if (!ratingLoad?.ready || !ratingLoad.isCurrent()) return true;
   // A rating mutation applies its delta to the loaded aggregate and previous user rating.

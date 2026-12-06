@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Render director filmographies ahead of ratings
+
+- Director pages mount cards before loading rating aggregates or viewer activity. Background reads use only filmography IDs and update the mounted cards. Early rating and watchlist actions share the pending reads and continue against the same session.
+
 ## 2026-12-06 — Load company filmographies in one request
 
 - Public company pages read the company, its movie roles and complete card data together using existing relationships. A film can still appear in multiple role sections. Each section keeps the default movie sort, and the same public fields, taxonomy order and Russian poster fallback apply.

@@ -21,6 +21,7 @@ export function createDirectorPageController(context = {}) {
     hasWarmStartedPageDom,
     shouldUseAuthenticatedUi,
     restoreSession,
+    captureSession,
     trackEmailConfirmedLoginIfNeeded,
     bindSharedAuthStateListener,
     escapeHtml,
@@ -54,11 +55,27 @@ export function createDirectorPageController(context = {}) {
     handleCatalogRatingStarMouseOver,
     handleCatalogRatingStarMouseOut,
     openDirectorModalById,
-    fetchMovieRatings,
-    fetchCurrentUserRatings,
-    fetchMovieWatchlist,
+    fetchFilmographyRatingStats,
+    updateMovieCardRating,
+    updateMountedMovieCard,
+    loadCatalogUserCollection,
+    getCatalogUserCardStateByMovieId,
+    getChangedCatalogUserCardMovieIds,
+    persistCurrentSecondaryPageDomSnapshot,
     loadPersonPlaceholderTools
   } = context;
+  const movieCardsSelector = '[data-director-page-movies-grid] .movie-card[data-movie-id]';
+  let pageLoadId = 0;
+  let ratingLoad = null;
+
+  function isRatingStatsPending(movieId) {
+    return Boolean(ratingLoad?.pending && ratingLoad.isCurrent() && ratingLoad.ids.has(String(movieId)));
+  }
+
+  function waitForRatingStats(movieId) {
+    if (movieId) return isRatingStatsPending(movieId) ? ratingLoad.ready : Promise.resolve();
+    return ratingLoad?.isCurrent() ? ratingLoad.ready : Promise.resolve();
+  }
 
   function setCurrentPageData(data) {
     setCurrentDirectorPageData(data || null);
@@ -677,11 +694,29 @@ export function createDirectorPageController(context = {}) {
     bindDirectorPageEvents();
   }
 
+  function refreshMovieCard(movieId) {
+    const id = String(movieId);
+    const movie = getCurrentDirectorPageData()?.movies?.find(row => String(row.id) === id);
+    const card = directorPage.querySelector(`${movieCardsSelector}[data-movie-id="${CSS.escape(id)}"]`);
+    if (!movie || !card) return;
+    const replacement = createMovieCard(movie, createMovieCardRenderContext(''));
+    if (!updateMountedMovieCard(card, replacement)) card.replaceWith(replacement);
+  }
+
+  async function loadFilmographyUserState(movieIds, isCurrent) {
+    const before = getCatalogUserCardStateByMovieId(movieIds);
+    await Promise.all(['ratings', 'watchlist'].map(kind => loadCatalogUserCollection(kind, movieIds)));
+    if (!isCurrent()) return;
+    getChangedCatalogUserCardMovieIds(before).forEach(refreshMovieCard);
+    persistCurrentSecondaryPageDomSnapshot();
+  }
+
   async function loadDirectorPage() {
     if (!directorPage) {
       return;
     }
 
+    const loadId = ++pageLoadId;
     const slug = getDirectorPageRouteSlug();
 
     if (!slug) {
@@ -704,7 +739,10 @@ export function createDirectorPageController(context = {}) {
         console.error('Ошибка восстановления сессии на странице режиссёра:', authError);
       }
 
+      const { isCurrent: isSessionCurrent } = captureSession();
+      const isCurrent = () => loadId === pageLoadId && isSessionCurrent();
       const data = await fetchDirectorPageData(slug);
+      if (!isCurrent()) return;
 
       if (!areDirectorsAvailable()) {
         renderDirectorPageUnavailable();
@@ -716,17 +754,9 @@ export function createDirectorPageController(context = {}) {
         return;
       }
 
-      const supportResults = await Promise.allSettled([
-        fetchMovieRatings(),
-        shouldUseAuthenticatedUi() ? fetchCurrentUserRatings() : Promise.resolve(),
-        shouldUseAuthenticatedUi() ? fetchMovieWatchlist() : Promise.resolve()
-      ]);
-
-      supportResults
-        .filter(result => result.status === 'rejected')
-        .forEach(result => {
-          console.error('Ошибка загрузки вспомогательных данных страницы режиссёра:', result.reason);
-        });
+      const movieIds = [...new Set(data.movies.map(movie => String(movie.id)))];
+      const load = { ids: new Set(movieIds), pending: movieIds.length > 0, isCurrent, ready: null };
+      ratingLoad = load;
 
       try {
         renderDirectorPage(data);
@@ -738,7 +768,23 @@ export function createDirectorPageController(context = {}) {
           moviesError: renderError
         });
       }
+
+      if (!movieIds.length) return;
+      load.ready = Promise.resolve()
+        .then(() => isCurrent() && fetchFilmographyRatingStats(movieIds, isCurrent))
+        .finally(() => {
+          load.pending = false;
+          if (!isCurrent()) return;
+          directorPage.querySelectorAll(movieCardsSelector).forEach(updateMovieCardRating);
+          persistCurrentSecondaryPageDomSnapshot();
+        })
+        .catch(error => console.warn('Не удалось загрузить рейтинги фильмографии:', error));
+      if (shouldUseAuthenticatedUi()) {
+        void loadFilmographyUserState(movieIds, isCurrent)
+          .catch(error => console.warn('Не удалось загрузить данные зрителя для фильмографии:', error));
+      }
     } catch (error) {
+      if (loadId !== pageLoadId) return;
       console.error('Ошибка загрузки страницы режиссёра:', error);
       if (isDirectorsUnavailableError(error)) {
         markDirectorsUnavailable();
@@ -762,6 +808,9 @@ export function createDirectorPageController(context = {}) {
     initDirectorPage,
     loadDirectorPage,
     renderDirectorPage,
+    isRatingStatsPending,
+    waitForRatingStats,
+    refreshMovieCard,
     getCurrentDirectorPageData
   };
 }

@@ -126,6 +126,7 @@ const publicRatings = [{ movie_id: 'rated', votes_count: 2, average_rating: 7, r
 const ratingScopeSandbox = vm.createContext({
   movieRatingStatsByMovieId: new Map([['old', { count: 1 }]]),
   catalogRatingStatsAvailable: true, catalogRatingSummaryRevision: 'old',
+  SUPABASE_ID_QUERY_CHUNK_SIZE: 2,
   getAuthSessionController: () => ({ captureSession: () => ({ isCurrent: () => true }) }),
   createRatingStatsRequest: () => makeQuery => makeQuery(),
   getPublicCatalogClient: () => ({ from: table => ({ select: () => ({
@@ -136,7 +137,7 @@ const ratingScopeSandbox = vm.createContext({
   catalogReturnCacheTools: { writeSharedCatalogSummary: () => {} },
   markCatalogDataChanged() {}
 });
-for (const name of ['fetchMovieRatingStats', 'applyCatalogPageRatingStats', 'applyMovieRatingStatsRows', 'upsertMovieRatingStatsRows', 'applyMovieRatingStatsSnapshotRows', 'hasConfirmedMovieRatingStats']) {
+for (const name of ['fetchSupabaseIdBatches', 'fetchMovieRatingStats', 'applyCatalogPageRatingStats', 'applyMovieRatingStatsRows', 'upsertMovieRatingStatsRows', 'applyMovieRatingStatsSnapshotRows', 'hasConfirmedMovieRatingStats']) {
   vm.runInContext(functionSource(name), ratingScopeSandbox);
 }
 await ratingScopeSandbox.fetchMovieRatingStats('new', null, { movieIds: ['rated', 'unrated'], cachePage: 2 });
@@ -146,6 +147,8 @@ assert.equal(ratingScopeSandbox.movieRatingStatsByMovieId.get('unrated').count, 
 assert.equal(ratingScopeSandbox.hasConfirmedMovieRatingStats('old'), false, 'A changed rating revision invalidates older page aggregates');
 ratingScopeSandbox.applyMovieRatingStatsSnapshotRows([{ movie_id: 'unrated', count: 0 }]);
 assert.equal(ratingScopeSandbox.hasConfirmedMovieRatingStats('unrated'), true, 'A restored zero-vote rating stays confirmed');
+await ratingScopeSandbox.fetchMovieRatingStats(null, null, { movieIds: ['rated', 'unrated', 'additional'] });
+assert.deepEqual(ratingQueries.slice(-2).map(query => Array.from(query.ids)), [['rated', 'unrated'], ['additional']]);
 await ratingScopeSandbox.fetchMovieRatingStats('new');
 assert.equal(ratingQueries.at(-1).full, true);
 assert.equal(ratingScopeSandbox.catalogRatingStatsAvailable, true);
@@ -692,7 +695,7 @@ const ratingSandbox = vm.createContext({
   ensureCatalogCardUserState: async () => true,
   movieUserStateController: null, movieUserStateControllerPromise: null,
   loadUserStateModule: async () => ({ createMovieUserStateController }),
-  currentUser: { id: 'fixture-user' }, allMovieRatings: [], initialCatalogRatingLoad: null,
+  currentUser: { id: 'fixture-user' }, allMovieRatings: [], initialCatalogRatingLoad: null, directorPageController: null,
   ratingRequestInFlight: new Set(), watchlistRequestInFlight: new Set(),
   supabaseClient: { from: () => ({ upsert: async () => ({ error: writeError }) }) },
   syncCatalogSessionSnapshotMovieState() {}, isMovieWatchedByCurrentUser: () => false,
