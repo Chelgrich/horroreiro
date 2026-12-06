@@ -17096,6 +17096,7 @@ function getFollowingPageControllerContext() {
     getCurrentUser: () => currentUser,
     hasWarmStartedPageDom: hasWarmStartedSecondaryPageDom,
     shouldUseAuthenticatedUi,
+    captureSession: () => getAuthSessionController().captureSession(),
     restoreSession,
     trackEmailConfirmedLoginIfNeeded,
     bindSharedAuthStateListener,

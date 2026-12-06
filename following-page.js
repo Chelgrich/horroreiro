@@ -10,6 +10,7 @@ export function createFollowingPageController(context = {}) {
     getCurrentUser,
     hasWarmStartedPageDom,
     shouldUseAuthenticatedUi,
+    captureSession,
     restoreSession,
     trackEmailConfirmedLoginIfNeeded,
     bindSharedAuthStateListener,
@@ -67,34 +68,6 @@ export function createFollowingPageController(context = {}) {
     `;
   }
 
-  async function fetchFollowingPageFollowRows(followerId) {
-    if (!shouldUseAuthenticatedUi() || !getCurrentUser()?.id) {
-      return [];
-    }
-
-    return (await loadProfileFollowActions()).fetchProfileFollowRows({ followerId });
-  }
-
-  async function fetchFollowingPageNotificationPreferences(followerId, profileIds = []) {
-    const normalizedProfileIds = [...new Set(
-      (Array.isArray(profileIds) ? profileIds : [])
-        .map(profileId => String(profileId || '').trim())
-        .filter(Boolean)
-    )];
-
-    if (!shouldUseAuthenticatedUi() || !getCurrentUser()?.id || !normalizedProfileIds.length) {
-      return {
-        preferencesByProfileId: new Map(),
-        arePreferencesAvailable: true
-      };
-    }
-
-    return (await loadProfileFollowActions()).fetchFollowNotificationPreferences({
-      followerId,
-      profileIds: normalizedProfileIds
-    });
-  }
-
   function getFollowingNotificationPreference(preferencesByProfileId, profileId) {
     const preference = preferencesByProfileId?.get?.(String(profileId || '').trim());
 
@@ -105,20 +78,27 @@ export function createFollowingPageController(context = {}) {
     };
   }
 
-  async function fetchFollowingPageData(followerId) {
-    if (!shouldUseAuthenticatedUi() || !getCurrentUser()?.id) {
-      return null;
+  async function fetchFollowingPageData(followerId, isCurrent) {
+    const actions = await loadProfileFollowActions();
+    if (!isCurrent()) return null;
+    const rows = await actions.fetchFollowingPageRows({ followerId });
+    if (!isCurrent()) return null;
+    if (rows !== null) {
+      return {
+        profiles: rows.map(row => row.profile).filter(Boolean),
+        preferencesByProfileId: new Map(rows.map(row => [String(row.following_id), row.preference])),
+        arePreferencesAvailable: true
+      };
     }
 
-    const followRows = await fetchFollowingPageFollowRows(followerId);
-    if (getCurrentUser()?.id !== followerId) return null;
+    const followRows = await actions.fetchProfileFollowRows({ followerId });
+    if (!isCurrent()) return null;
     const followedProfileIds = followRows
       .map(row => String(row?.following_id || '').trim())
       .filter(Boolean);
 
     if (!followedProfileIds.length) {
       return {
-        followRows,
         profiles: [],
         preferencesByProfileId: new Map(),
         arePreferencesAvailable: true
@@ -127,7 +107,7 @@ export function createFollowingPageController(context = {}) {
 
     const [profiles, preferencesResult] = await Promise.all([
       fetchPublicProfilesByIds(followedProfileIds),
-      fetchFollowingPageNotificationPreferences(followerId, followedProfileIds)
+      actions.fetchFollowNotificationPreferences({ followerId, profileIds: followedProfileIds })
     ]);
     const profilesById = new Map((profiles || []).map(profile => [String(profile.id), profile]));
     const orderedProfiles = followRows
@@ -135,7 +115,6 @@ export function createFollowingPageController(context = {}) {
       .filter(Boolean);
 
     return {
-      followRows,
       profiles: orderedProfiles,
       preferencesByProfileId: preferencesResult.preferencesByProfileId,
       arePreferencesAvailable: preferencesResult.arePreferencesAvailable
@@ -385,7 +364,8 @@ export function createFollowingPageController(context = {}) {
   async function loadFollowingPage() {
     const loadVersion = ++pageLoadVersion;
     const viewerId = getCurrentUser()?.id;
-    const isCurrent = () => loadVersion === pageLoadVersion && getCurrentUser()?.id === viewerId;
+    const { isCurrent: isSessionCurrent } = captureSession();
+    const isCurrent = () => loadVersion === pageLoadVersion && isSessionCurrent() && shouldUseAuthenticatedUi();
     if (!followingPage) {
       return;
     }
@@ -398,7 +378,7 @@ export function createFollowingPageController(context = {}) {
     renderFollowingPageLoading();
 
     try {
-      const data = await fetchFollowingPageData(viewerId);
+      const data = await fetchFollowingPageData(viewerId, isCurrent);
       if (!isCurrent()) return;
       renderFollowingPage(data);
     } catch (error) {
@@ -433,12 +413,13 @@ export function createFollowingPageController(context = {}) {
     if (!hasWarmStartedPageDom()) {
       renderFollowingPageLoading();
     }
-    await restoreSession();
-    trackEmailConfirmedLoginIfNeeded();
     bindSharedAuthStateListener({
       onAfterAuthSync: loadFollowingPage
     });
-    await loadFollowingPage();
+    let firstLoad;
+    await restoreSession({ onViewerRestored: () => { firstLoad = loadFollowingPage(); } });
+    trackEmailConfirmedLoginIfNeeded();
+    await (firstLoad ?? loadFollowingPage());
   }
 
   return {

@@ -240,6 +240,7 @@ Rules:
 - Notifications return state is tab-local and scoped to the same viewer and build. A warm return retains its filter and hydrated cards, then checks the delivery index for changed read state or new events.
 - `get_notifications_start()` and `get_notification_items(p_event_ids uuid[])` are read-only security-invoker RPCs scoped to `auth.uid()` and existing RLS. Startup returns 24 events and a compact index of the most recent 80 deliveries. The same item read serves pagination and live refresh. It deduplicates movie and discussion data inside each response, includes poster URLs only for digest cards, limits excerpts to 320 characters and omits text marked as hidden or deleted. Install `tools/notifications-start.sql` after the catalog poster projection and before the client release.
 - Followed activity is configurable per followed profile.
+- The following page uses `user_profile_follows_following_id_fkey` to embed the followed public profile and the existing per-pair settings relation to embed `user_follow_notification_preferences`. The request uses the signed-in viewer's `follower_id` and existing RLS. A missing preference row keeps the existing enabled defaults.
 - Notifications should avoid nested link conflicts; marking read is interaction/dwell based rather than blind click on card.
 
 ### People

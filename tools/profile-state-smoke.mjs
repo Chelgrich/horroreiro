@@ -84,6 +84,19 @@ assert.equal(follows.getCurrentUserProfileFollowStatus('old'), null, 'Old viewer
 result = { data: [{ following_id: 'friend' }], error: null };
 assert.equal((await follows.fetchProfileFollowRows({ followerId: 'bob' })).length, 1);
 assert.equal(queries.at(-1).columns, 'following_id, created_at');
+const joinedFollow = { following_id: 'friend', profile: { id: 'friend' }, preference: { notify_ratings: false } };
+result = { data: [joinedFollow], error: null };
+const beforeJoinedRead = queries.length;
+assert.deepEqual(await follows.fetchFollowingPageRows({ followerId: 'bob' }), [joinedFollow]);
+assert.equal(queries.length, beforeJoinedRead + 1);
+assert.equal(queries.at(-1).follower_id, 'bob');
+assert.match(queries.at(-1).columns, /profile:profiles!user_profile_follows_following_id_fkey\(/);
+assert.match(queries.at(-1).columns, /preference:user_follow_notification_preferences\(/);
+assert.deepEqual(await follows.fetchFollowingPageRows({ followerId: 'alice' }), []);
+assert.equal(queries.length, beforeJoinedRead + 1, 'A stale viewer must not request the joined follow list');
+result = { data: null, error: { code: '42703' } };
+assert.equal(await follows.fetchFollowingPageRows({ followerId: 'bob' }), null, 'Older schemas can use the separate reads');
+result = { data: [{ following_id: 'friend' }], error: null };
 assert.equal(follows.getCurrentUserProfileFollowStatus('friend'), null);
 await follows.fetchProfileFollowing({ followerId: 'bob', followingId: 'friend' });
 assert.deepEqual(queries.at(-1), { table: 'user_profile_follows', columns: 'following_id', follower_id: 'bob', following_id: 'friend', limit: 1 });
@@ -131,21 +144,26 @@ try {
   const events = {};
   const page = { innerHTML: '', addEventListener: (type, handler) => { events[type] = handler; } };
   const pageRead = deferred();
+  const sessionProfile = deferred();
+  let pageReads = 0;
   let rows = pageRead.promise;
   let authHandler;
   const messages = [];
   const pageWrites = [];
   let actionsWait = null;
   const pageActions = {
-    fetchProfileFollowRows: () => rows,
-    fetchFollowNotificationPreferences: async () => ({ preferencesByProfileId: new Map(), arePreferencesAvailable: true }),
+    fetchFollowingPageRows: () => { pageReads += 1; return rows; },
+    fetchProfileFollowRows: async () => [{ following_id: 'friend' }],
+    fetchFollowNotificationPreferences: async () => ({ preferencesByProfileId: new Map(), arePreferencesAvailable: false }),
     setProfileFollowing: options => { pageWrites.push(options); return true; },
     updateFollowNotificationPreference: options => { pageWrites.push(options); return { ok: true }; }
   };
   viewer = { id: 'alice' };
   const controller = createFollowingPageController({ followingPage: page, getCurrentUser: () => viewer,
     shouldUseAuthenticatedUi: () => Boolean(viewer), hasWarmStartedPageDom: () => false,
-    restoreSession: async () => {}, trackEmailConfirmedLoginIfNeeded() {},
+    captureSession() { const user = viewer; return { isCurrent: () => viewer === user }; },
+    restoreSession({ onViewerRestored }) { onViewerRestored(viewer); return sessionProfile.promise; },
+    trackEmailConfirmedLoginIfNeeded() {},
     bindSharedAuthStateListener: handlers => { authHandler = handlers.onAfterAuthSync; },
     loadProfileFollowActions: () => actionsWait || pageActions,
     fetchPublicProfilesByIds: async ids => ids.map(id => ({ id, display_name: id })),
@@ -155,14 +173,17 @@ try {
     setNotificationsUnavailable() {}, openAuthModal() {}
   });
   const initializing = controller.initFollowingPage();
-  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  await new Promise(setImmediate);
+  assert.equal(pageReads, 1, 'The list is requested while the viewer profile is still pending');
   assert.equal(typeof authHandler, 'function', 'Auth changes must be observed during the first read');
   viewer = null;
   await authHandler();
   const gate = page.innerHTML;
-  pageRead.resolve([{ following_id: 'alice-private-follow' }]);
+  pageRead.resolve([{ following_id: 'alice-private-follow', profile: { id: 'alice-private-follow' } }]);
+  sessionProfile.resolve();
   await initializing;
   assert.equal(page.innerHTML, gate, 'An old read must not replace the anonymous gate');
+  assert.equal(pageReads, 1, 'Finishing profile setup must not request the list again');
   viewer = { id: 'bob' };
   rows = [];
   await controller.loadFollowingPage();
@@ -176,9 +197,14 @@ try {
   assert.equal(pageWrites.length, 0, 'A lazy action must not switch its captured actor');
   assert.equal(messages.length, 0, 'A departed viewer must not publish success feedback');
   actionsWait = null;
-  rows = [{ following_id: 'friend' }];
+  rows = null;
+  await authHandler();
+  assert(page.innerHTML.includes('following-page-warning-state'), 'Older schemas retain their unavailable-settings state');
+  rows = [{ ...joinedFollow, profile: { id: 'friend', display_name: 'Friend' } }];
   await authHandler();
   assert(page.innerHTML.includes('data-following-page-unfollow-profile-id="friend"'));
+  assert.match(page.innerHTML, /data-follow-notification-key="notify_ratings"\s*>/);
+  assert.match(page.innerHTML, /data-follow-notification-key="notify_watchlist"\s+checked/);
   events.click({ preventDefault() {}, target: { closest: selector => selector.includes('unfollow')
     ? { dataset: { followingPageUnfollowProfileId: 'friend' } } : null } });
   await new Promise(setImmediate);

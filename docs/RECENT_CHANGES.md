@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Start following cards on session restoration
+
+- The following page starts its read as soon as the viewer is restored, in parallel with the viewer profile and header. One ordered read embeds each followed profile's public fields and the viewer's per-follow notification preferences. Older schemas without the required relationships or columns still use the separate reads. A stale session result cannot replace the current page.
+
 ## 2026-12-06 — Start the first catalog read while CSS loads
 
 - The bootstrap publishes the selected public configuration as soon as `/env` resolves or falls back. The default cold catalog starts its first-page RPC then and hands the original request to the runtime. Interface scripts still wait for CSS. Warm returns and non-default catalog routes keep their existing load paths.

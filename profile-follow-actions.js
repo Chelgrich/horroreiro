@@ -65,19 +65,31 @@ export function createProfileFollowActions(context = {}) {
     )];
   }
 
-  async function fetchProfileFollowRows({ followerId } = {}) {
-    const client = requireSupabaseClient();
-    const normalizedFollowerId = normalizeId(followerId);
-
-    if (!normalizedFollowerId) {
-      return [];
-    }
-
-    const { data, error } = await client
+  function selectProfileFollowRows(followerId, columns) {
+    return requireSupabaseClient()
       .from('user_profile_follows')
-      .select('following_id, created_at')
-      .eq('follower_id', normalizedFollowerId)
+      .select(columns)
+      .eq('follower_id', followerId)
       .order('created_at', { ascending: false });
+  }
+
+  async function fetchFollowingPageRows({ followerId }) {
+    const viewerId = normalizeId(followerId);
+    if (!viewerId || viewerId !== normalizeId(getCurrentUser()?.id)) return [];
+    const { data, error } = await selectProfileFollowRows(viewerId, `
+      following_id,
+      profile:profiles!user_profile_follows_following_id_fkey(id, display_name, default_display_name, avatar_url),
+      preference:user_follow_notification_preferences(notify_ratings, notify_watchlist, notify_reviews)
+    `);
+    if (error?.code === '42703' || error?.code === 'PGRST204' || isNotificationsUnavailableError(error)) return null;
+    throwIfSupabaseError(error);
+    return data || [];
+  }
+
+  async function fetchProfileFollowRows({ followerId } = {}) {
+    const viewerId = normalizeId(followerId);
+    if (!viewerId) return [];
+    const { data, error } = await selectProfileFollowRows(viewerId, 'following_id, created_at');
     throwIfSupabaseError(error);
     return data || [];
   }
@@ -235,6 +247,7 @@ export function createProfileFollowActions(context = {}) {
     resetCurrentUserFollows,
     setProfileFollowing,
     fetchFollowNotificationPreferences,
+    fetchFollowingPageRows,
     fetchProfileFollowing,
     fetchProfileFollowRows,
     updateFollowNotificationPreference
