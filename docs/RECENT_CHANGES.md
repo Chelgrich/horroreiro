@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-06 — Use the current TMDb link when syncing related movies
+
+- Auto-related matching uses the TMDb link saved on the movie card before falling back to the last synced ID. For “Извод: Ведьмина топь”, TMDb returns 404 for the old ID `1592554` and resolves the verified IMDb title to `1576823`.
+
 ## 2026-12-06 — Keep editor code out of the public app entry
 
 - The editor center and on-demand header actions load their reports, Supabase reads and auto-related requests from `admin-actions.js`. The `/directors` page loads its list controller separately from the public person page and reuses the same Preact island. The shared entry keeps the auth bridge and lazy dispatch for editing actions.

@@ -218,10 +218,14 @@ function checkCandidateMatching() {
     [
       {
         movie_id: 'movie-b',
+        tmdb_id: 818,
         trakt_id: 900
       }
     ]
   );
+
+  assert.equal(index.byMovieId.get('movie-b').tmdb, 200, 'A corrected movie link takes precedence over the last synced TMDb ID');
+  assert.equal(index.byTmdbId.has(818), false);
 
   assert.deepEqual(getMatchIndexSummary(index), {
     movies: 4,

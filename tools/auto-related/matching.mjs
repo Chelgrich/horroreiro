@@ -50,7 +50,7 @@ function normalizeMovieMatchRow(movie = {}, syncState = {}) {
     title: String(movie.title || '').trim(),
     original_title: String(movie.original_title || '').trim(),
     year: movie.year ?? null,
-    tmdb: normalizePositiveInteger(syncState.tmdb_id) || movieIds.tmdb,
+    tmdb: movieIds.tmdb || normalizePositiveInteger(syncState.tmdb_id),
     imdb: normalizeImdbId(syncState.imdb_id) || movieIds.imdb,
     trakt: normalizePositiveInteger(syncState.trakt_id) || movieIds.trakt
   };
