@@ -663,7 +663,6 @@ let profileFollowActionsPromise = null;
 let profileFollowActions = null;
 let directorModal = null;
 let directorForm = null;
-let directorModalTitle = null;
 let directorIdInput = null;
 let directorNameRuInput = null;
 let directorNameInput = null;
@@ -1836,7 +1835,7 @@ function loadDirectorsAdminPageController() {
         captureSession: () => getAuthSessionController().captureSession(),
         hasWarmStartedPageDom: hasWarmStartedSecondaryPageDom,
         restoreSession, trackEmailConfirmedLoginIfNeeded, bindSharedAuthStateListener,
-        restoreWindowScrollPositionOnNextFrames, openAuthModal, openDirectorModal, openDirectorModalById,
+        restoreWindowScrollPositionOnNextFrames, openAuthModal, openDirectorModalById,
         normalizeDirectorRow, isDirectorsUnavailableError,
         setDirectorsAvailable: available => { areDirectorsAvailable = available; },
         buildDirectorPageUrl, getDirectorDisplayName, getDirectorSecondaryName, getDirectorLifeLabel,
@@ -1868,7 +1867,6 @@ async function openDirectorModalById(directorId) {
   const normalizedDirectorId = String(directorId || '').trim();
 
   if (!normalizedDirectorId) {
-    openDirectorModal();
     return;
   }
 
@@ -1922,11 +1920,6 @@ function handleDirectorsAdminPageClick(event) {
     return true;
   }
 
-  if (action === 'create') {
-    openDirectorModal();
-    return true;
-  }
-
   if (action === 'edit') {
     void openDirectorModalById(actionButton.dataset.directorId);
     return true;
@@ -1947,7 +1940,7 @@ function ensureDirectorModal() {
     <div class="modal-backdrop" data-director-modal-close="true"></div>
     <div class="modal-dialog director-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="directorModalTitle">
       <div class="modal-header">
-        <h2 id="directorModalTitle">Режиссёр</h2>
+        <h2 id="directorModalTitle">Редактировать режиссёра</h2>
         <button type="button" class="modal-close-button" data-director-modal-close="true" aria-label="Закрыть"></button>
       </div>
       <form class="director-form" data-director-form="true">
@@ -2035,7 +2028,6 @@ function ensureDirectorModal() {
   document.body.appendChild(directorModal);
 
   directorForm = directorModal.querySelector('[data-director-form="true"]');
-  directorModalTitle = directorModal.querySelector('#directorModalTitle');
   directorIdInput = directorModal.querySelector('[data-director-id="true"]');
   directorNameRuInput = directorModal.querySelector('[data-director-name-ru="true"]');
   directorNameInput = directorModal.querySelector('[data-director-name="true"]');
@@ -2149,8 +2141,8 @@ function updateDirectorPhotoFileUi() {
   }
 }
 
-function openDirectorModal(director = null) {
-  if (!isAdmin) {
+function openDirectorModal(director) {
+  if (!isAdmin || !director?.id) {
     return;
   }
 
@@ -2161,10 +2153,6 @@ function openDirectorModal(director = null) {
   isDirectorModalOpen = true;
   directorModal.classList.add('is-open');
   document.body.classList.add('modal-open');
-
-  if (directorModalTitle) {
-    directorModalTitle.textContent = normalizedDirector.id ? 'Редактировать режиссёра' : 'Добавить режиссёра';
-  }
 
   setFormInputValue(directorIdInput, normalizedDirector.id || '', 'directorIdInput');
   setFormInputValue(directorNameRuInput, normalizedDirector.name_ru || '', 'directorNameRuInput');
@@ -2497,6 +2485,8 @@ async function saveDirectorFromModal(event) {
   }
 
   const directorId = String(directorIdInput?.value || '').trim();
+  if (!directorId) return;
+
   const nameRu = String(directorNameRuInput?.value || '').trim();
   const name = String(directorNameInput?.value || '').trim();
   const gender = normalizeDirectorGender(directorGenderInput?.value);
@@ -2518,16 +2508,14 @@ async function saveDirectorFromModal(event) {
     setDirectorFormSubmitting(true);
     setDirectorFormMessage('Сохраняю...');
 
-    const existingDirector = directorId
-      ? await fetchDirectorById(directorId)
-        || directorsAdminPageController?.getDirectorByIdFromAdminRows(directorId)
-        || currentDirectorPageData?.director
-      : null;
+    const existingDirector = await fetchDirectorById(directorId);
+    if (!existingDirector) {
+      setDirectorFormMessage('Карточка режиссёра больше не доступна.', 'error');
+      return;
+    }
     const sameNameDirector = await findExistingDirectorByNameRu(nameRu, directorId);
-    const isMergeIntoExisting = Boolean(existingDirector?.id && sameNameDirector?.id);
-    const targetDirector = isMergeIntoExisting
-      ? sameNameDirector
-      : existingDirector || sameNameDirector || null;
+    const isMergeIntoExisting = Boolean(sameNameDirector?.id);
+    const targetDirector = isMergeIntoExisting ? sameNameDirector : existingDirector;
 
     let photoUrl = targetDirector?.photo_url || '';
 
@@ -2552,48 +2540,32 @@ async function saveDirectorFromModal(event) {
       photo_url: photoUrl || null
     };
 
-    const shouldPreserveExistingTargetValues = Boolean(!directorId && sameNameDirector) || isMergeIntoExisting;
-    const savePayload = shouldPreserveExistingTargetValues
+    const savePayload = isMergeIntoExisting
       ? mergeDirectorPayloadForExisting(targetDirector, payload)
       : payload;
-    let savedDirector = null;
 
-    if (targetDirector?.id) {
-      if (nameRu !== (targetDirector.name_ru || '') || !targetDirector.slug) {
-        savePayload.slug = await buildUniqueDirectorSlug(nameRu, targetDirector.id);
-      }
+    if (nameRu !== (targetDirector.name_ru || '') || !targetDirector.slug) {
+      savePayload.slug = await buildUniqueDirectorSlug(nameRu, targetDirector.id);
+    }
 
-      const { data, error } = await supabaseClient
-        .from('people')
-        .update(savePayload)
-        .eq('id', targetDirector.id)
-        .select(PEOPLE_ADMIN_SELECT)
-        .single();
+    const { data, error } = await supabaseClient
+      .from('people')
+      .update(savePayload)
+      .eq('id', targetDirector.id)
+      .select(PEOPLE_ADMIN_SELECT)
+      .single();
 
-      throwIfSupabaseError(error);
+    throwIfSupabaseError(error);
 
-      savedDirector = normalizeDirectorRow(data);
+    const savedDirector = normalizeDirectorRow(data);
 
-      if (isMergeIntoExisting) {
-        await mergeDirectorIntoExisting(existingDirector.id, targetDirector.id);
-      }
+    if (isMergeIntoExisting) {
+      await mergeDirectorIntoExisting(existingDirector.id, targetDirector.id);
+    }
 
-      if (currentDirectorPageData?.director && String(currentDirectorPageData.director.id) === String(savedDirector.id)) {
-        currentDirectorPageData.director = savedDirector;
-        renderDirectorPage(currentDirectorPageData);
-      }
-    } else {
-      savePayload.slug = await buildUniqueDirectorSlug(nameRu);
-      savePayload.created_by = currentUser.id;
-
-      const { data, error } = await supabaseClient
-        .from('people')
-        .insert(savePayload)
-        .select(PEOPLE_ADMIN_SELECT)
-        .single();
-
-      throwIfSupabaseError(error);
-      savedDirector = normalizeDirectorRow(data);
+    if (currentDirectorPageData?.director && String(currentDirectorPageData.director.id) === String(savedDirector.id)) {
+      currentDirectorPageData.director = savedDirector;
+      renderDirectorPage(currentDirectorPageData);
     }
 
     if (

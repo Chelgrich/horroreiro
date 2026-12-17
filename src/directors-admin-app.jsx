@@ -396,17 +396,6 @@ function DirectorsAdminReady({ directors, movieDirectorRows, actions, utils }) {
             Технический список для быстрого редактирования страниц режиссёров.
           </p>
         </div>
-        <button
-          type="button"
-          className="secondary-button"
-          data-directors-admin-action="create"
-          onClick={event => {
-            event.stopPropagation();
-            actions.create();
-          }}
-        >
-          Добавить режиссёра
-        </button>
       </section>
 
       {sourceDirectors.length ? (
@@ -453,7 +442,6 @@ function DirectorsAdminApp(props) {
   const safeActions = {
     login: actions.login || (() => {}),
     refresh: actions.refresh || (() => {}),
-    create: actions.create || (() => {}),
     edit: actions.edit || (() => {})
   };
   const safeUtils = {
@@ -544,6 +532,8 @@ function mountDirectorsAdminApp(root, initialProps = {}) {
     render(<DirectorsAdminApp {...currentProps} />, root);
   };
 
+  // A restored snapshot has no Preact tree. Replace it on the first mount.
+  root.replaceChildren();
   update(initialProps);
 
   return {

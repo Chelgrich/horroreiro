@@ -2,7 +2,7 @@ export function createDirectorsAdminPageController({
   directorsAdminPage, supabaseClient, loadFrameworkModule, fetchAllSupabaseRows, fetchAdminPersonRows,
   getCurrentUser, getIsAdmin, shouldUseAuthenticatedUi, captureSession, hasWarmStartedPageDom,
   restoreSession, trackEmailConfirmedLoginIfNeeded, bindSharedAuthStateListener, restoreWindowScrollPositionOnNextFrames,
-  openAuthModal, openDirectorModal, openDirectorModalById, normalizeDirectorRow, isDirectorsUnavailableError,
+  openAuthModal, openDirectorModalById, normalizeDirectorRow, isDirectorsUnavailableError,
   setDirectorsAvailable, buildDirectorPageUrl, getDirectorDisplayName, getDirectorSecondaryName, getDirectorLifeLabel,
   getDirectorPlaceholderSvgHtml
 }) {
@@ -27,7 +27,6 @@ export function createDirectorsAdminPageController({
       refresh: () => {
         void loadDirectorsAdminPage();
       },
-      create: openDirectorModal,
       edit: directorId => {
         void openDirectorModalById(directorId);
       }

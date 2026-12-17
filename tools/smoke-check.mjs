@@ -1268,6 +1268,14 @@ async function checkStaticGuards() {
       appJs.includes('openDirectorModalById(actionButton.dataset.directorId)'),
     'directors admin: edit buttons must keep a DOM fallback for warm-started snapshots before Preact handlers mount'
   );
+  assert(
+    [directorsAdminSource, directorsAdminBuiltJs, appJs].every(source => !source.includes('Добавить режиссёра')) &&
+      !directorsAdminSource.includes('data-directors-admin-action="create"') &&
+      !directorsAdminPageJs.includes('create: openDirectorModal') &&
+      !/\.from\('people'\)\s*\.insert\(/.test(appJs) &&
+      directorsAdminSource.includes('root.replaceChildren();'),
+    'directors admin: replace restored markup once and only edit existing people'
+  );
   const deleteMovieRecordIndex = appJs.indexOf('async function deleteMovieRecord(');
   const deleteMovieCleanupIndex = appJs.indexOf('const [personIdsForCleanup, companyIdsForCleanup] = await Promise.all([', deleteMovieRecordIndex);
   const deleteMovieMutationIndex = appJs.indexOf(".from('movies')", deleteMovieRecordIndex);

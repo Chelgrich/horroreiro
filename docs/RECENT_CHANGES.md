@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-17 — Edit existing directors only
+
+- The directors page replaces restored markup on first Preact mount to prevent duplicate toolbars. Removed manual creation from the page, loading skeleton and modal save path. Saving a movie still synchronizes its director credits.
+
 ## 2026-12-06 — Download shared profile scripts in parallel with CSS
 
 - Hosted profile HTML preloads the versioned shared layout and page runtime scripts. The loader reuses those downloads and mounts the interface after the profile's styles are ready.

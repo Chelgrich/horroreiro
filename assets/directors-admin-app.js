@@ -641,21 +641,13 @@ function Ve({ directors: e, movieDirectorRows: t, actions: n, utils: r }) {
 	return /* @__PURE__ */ Z(S, { children: [
 		/* @__PURE__ */ Z("section", {
 			className: "directors-admin-page-toolbar",
-			children: [/* @__PURE__ */ Z("div", { children: [/* @__PURE__ */ Z("p", {
+			children: /* @__PURE__ */ Z("div", { children: [/* @__PURE__ */ Z("p", {
 				className: "directors-admin-page-kicker",
 				children: Ae(i) ? `${s.length} из ${o.length} ${Me(o.length)}` : `${o.length} ${Me(o.length)}`
 			}), /* @__PURE__ */ Z("p", {
 				className: "directors-admin-page-note",
 				children: "Технический список для быстрого редактирования страниц режиссёров."
-			})] }), /* @__PURE__ */ Z("button", {
-				type: "button",
-				className: "secondary-button",
-				"data-directors-admin-action": "create",
-				onClick: (e) => {
-					e.stopPropagation(), n.create();
-				},
-				children: "Добавить режиссёра"
-			})]
+			})] })
 		}),
 		o.length ? /* @__PURE__ */ Z(Pe, {
 			directors: o,
@@ -684,7 +676,6 @@ function He(e) {
 	let { status: t = "loading", directors: n = [], movieDirectorRows: r = [], actions: i = {}, utils: a = {} } = e, o = {
 		login: i.login || (() => {}),
 		refresh: i.refresh || (() => {}),
-		create: i.create || (() => {}),
 		edit: i.edit || (() => {})
 	}, s = {
 		buildDirectorPageUrl: a.buildDirectorPageUrl || (() => "#"),
@@ -739,7 +730,7 @@ function Ue(e, t = {}) {
 			...t
 		}, oe(/* @__PURE__ */ Z(He, { ...n }), e);
 	};
-	return r(t), {
+	return e.replaceChildren(), r(t), {
 		update: r,
 		unmount: () => oe(null, e)
 	};
