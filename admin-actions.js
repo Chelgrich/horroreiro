@@ -132,6 +132,7 @@ export function createAdminActionTools(context = {}) {
     distribution,
     russian_distribution,
     poster_url,
+    second_poster_not_required,
     kinopoisk_url,
     trailer_url
   `;
@@ -220,23 +221,13 @@ export function createAdminActionTools(context = {}) {
     return !String(value || '').trim();
   }
 
-  function getUniqueMoviePosterUrlCount(movie, posterRows = []) {
-    const urls = new Set();
+  function needsSecondPoster(movie, posterRows = []) {
     const primaryPosterUrl = String(movie?.poster_url || '').trim();
-
-    if (primaryPosterUrl) {
-      urls.add(primaryPosterUrl);
-    }
-
-    posterRows.forEach(row => {
+    if (!primaryPosterUrl || movie.second_poster_not_required === true) return false;
+    return !posterRows.some(row => {
       const imageUrl = String(row?.image_url || '').trim();
-
-      if (imageUrl) {
-        urls.add(imageUrl);
-      }
+      return imageUrl && imageUrl !== primaryPosterUrl;
     });
-
-    return urls.size;
   }
 
   async function runManualSimilarAudit() {
@@ -584,7 +575,7 @@ export function createAdminActionTools(context = {}) {
         emptyRussianDistributionMovies.push(movie);
       }
 
-      if (String(movie?.poster_url || '').trim() && getUniqueMoviePosterUrlCount(movie, moviePosterRows) === 1) {
+      if (needsSecondPoster(movie, moviePosterRows)) {
         primaryPosterOnlyMovies.push(movie);
       }
 
@@ -761,6 +752,7 @@ export function createAdminActionTools(context = {}) {
       tmdb_url: movie?.tmdb_url || '',
       trailer_url: movie?.trailer_url || '',
       poster_url: movie?.poster_url || '',
+      second_poster_not_required: movie?.second_poster_not_required === true,
       poster_images: getExportPosterImages(movie, posterImages),
       manual_similar: getExportManualSimilarItems(manualSimilarRows),
       linked_people: moviePeople
@@ -1022,7 +1014,7 @@ export function createAdminActionTools(context = {}) {
     syncAutoRelatedMovieAfterAdminSave,
     groupRowsByMovieId,
     isEmptyTextArrayLikeField,
-    getUniqueMoviePosterUrlCount,
+    needsSecondPoster,
     runManualSimilarAudit,
     runCompletenessAudit,
     exportDatabase,

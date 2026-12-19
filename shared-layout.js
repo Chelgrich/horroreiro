@@ -585,6 +585,10 @@
                   <div class="field-hint">
                     Первый постер в списке станет основным. Порядок можно менять, лишние изображения удаляются из списка.
                   </div>
+                  <label class="movie-poster-exemption">
+                    <input type="checkbox" id="secondPosterNotRequired">
+                    <span>Второй постер не требуется</span>
+                  </label>
                 </div>
 
                 <div class="movie-form-inline-group movie-form-inline-group-links">

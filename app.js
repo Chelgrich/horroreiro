@@ -600,6 +600,7 @@ let catalogReviewSummaryAvailable = false;
 let catalogReviewSummaryRequest = null;
 let reviewedOnlyFilter = false;
 let editingMovieId = null;
+let editingMovieSnapshot = null;
 let isModalOpen = false;
 let moviesLoadedSuccessfully = false;
 let appMessageTimer = null;
@@ -1209,7 +1210,7 @@ function getEditorPageControllerContext(syncEditorMfa, adminTools) {
     fetchAdminMoviePosterImageRows: adminTools.fetchAdminMoviePosterImageRows,
     groupRowsByMovieId: adminTools.groupRowsByMovieId,
     isEmptyTextArrayLikeField: adminTools.isEmptyTextArrayLikeField,
-    getUniqueMoviePosterUrlCount: adminTools.getUniqueMoviePosterUrlCount,
+    needsSecondPoster: adminTools.needsSecondPoster,
     compareManualSimilarAuditMovies: adminTools.compareManualSimilarAuditMovies,
     getManualSimilarMovieLabel,
     buildMoviePageUrl,
@@ -7831,6 +7832,7 @@ function getMovieEditorFormElements() {
     tagsPerceivedInput,
     posterFileInput,
     posterFileName,
+    secondPosterNotRequiredInput: movieForm?.querySelector('#secondPosterNotRequired'),
     moviePosterImagesList
   };
 }
@@ -9551,6 +9553,7 @@ function resetFormToCreateMode() {
   }
 
   editingMovieId = null;
+  editingMovieSnapshot = null;
   movieEditorController?.resetMovieFormToCreateMode();
   resetMoviePosterImagesDraft();
   setManualSimilarDraft([]);
@@ -9573,6 +9576,7 @@ async function fillFormForEdit(movie) {
   }
 
   editingMovieId = movie.id;
+  editingMovieSnapshot = movie;
 
   movieEditorController.fillMovieFormForEdit(movie);
 
@@ -9884,6 +9888,7 @@ const MOVIE_DETAIL_SELECT = `
 
 const MOVIE_EDITOR_SELECT = `
   id,
+  second_poster_not_required,
   slug,
   title,
   original_title,
@@ -10088,6 +10093,7 @@ function hasMovieDetailPayload(movie) {
 function hasMovieEditorPayload(movie) {
   return Boolean(
     hasMovieDetailPayload(movie) &&
+    typeof movie.second_poster_not_required === 'boolean' &&
     Object.prototype.hasOwnProperty.call(movie, 'search_aliases') &&
     Object.prototype.hasOwnProperty.call(movie, 'sort_order') &&
     Object.prototype.hasOwnProperty.call(movie, 'letterboxd_short_url')
@@ -12257,11 +12263,7 @@ async function addMovie(movieEditor) {
 
 async function updateMovie(movieEditor) {
   const movieId = editingMovieId;
-  const existingMovie = getCatalogMovieById(movieId)
-    || getCurrentSecondaryPageMovieById(movieId)
-    || (currentMoviePageMovieData && currentMoviePageMovieData.id === movieId
-      ? currentMoviePageMovieData
-      : null);
+  const existingMovie = editingMovieSnapshot;
   const updateResult = await movieEditor.submitMovieUpdate({
     movieId,
     existingMovie,

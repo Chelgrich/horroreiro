@@ -17,6 +17,7 @@ Important editable fields include:
 - synopsis;
 - director text field;
 - poster URL and poster gallery;
+- `movies.second_poster_not_required` (boolean, not null, default false) is an editorial exemption for the one-poster check. The movie editor reads it explicitly and writes it through `horroreiro_save_movie`. The admin export includes the flag. Public poster selection ignores it;
 - trailer URL;
 - aggregator URLs: Kinopoisk, IMDb, Letterboxd, Boxd.it, Rotten Tomatoes, TMDB;
 - production, distribution, Russian distribution;

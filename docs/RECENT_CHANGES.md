@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-19 — Optional second poster
+
+- The movie form saves “Второй постер не требуется” with the movie. Editor Center and the completeness audit skip only the single-poster issue for marked movies. Unchecking restores the check. Poster files, gallery order and viewer preferences remain unchanged.
+
 ## 2026-12-17 — Edit existing directors only
 
 - The directors page replaces restored markup on first Preact mount to prevent duplicate toolbars. Removed manual creation from the page, loading skeleton and modal save path. Saving a movie still synchronizes its director credits.

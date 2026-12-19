@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import { createAdminActionTools } from '../admin-actions.js';
 import { setImmediate } from 'node:timers/promises';
 import { bindEditorMfa, createEditorPageController, createEditorTotpQr } from '../editor-page.js';
 import createQr from '../assets/vendor/qrcode-generator-2.0.4.js';
+
+const { needsSecondPoster } = createAdminActionTools();
+const onePoster = { poster_url: 'primary' };
+assert.equal(needsSecondPoster(onePoster), true);
+assert.equal(needsSecondPoster({ ...onePoster, second_poster_not_required: true }), false);
+assert.equal(needsSecondPoster({ ...onePoster, second_poster_not_required: false }), true);
+assert.equal(needsSecondPoster(onePoster, [{ image_url: 'primary' }]), true);
+assert.equal(needsSecondPoster(onePoster, [{ image_url: 'other' }]), false);
+assert.equal(needsSecondPoster({}), false);
 
 globalThis.document = { title: '' };
 
@@ -50,6 +60,7 @@ const controller = createEditorPageController({
   escapeHtml: String,
   fetchAdminCompletenessMovieRows: async () => movieRows,
   fetchAdminMoviePosterImageRows: async () => [],
+  needsSecondPoster,
   fetchAdminAutoRelatedDiagnostics: () => new Promise((resolve, reject) => diagnostics.push({ resolve, reject })),
   syncAdminAutoRelatedMovie: async movieId => ({
     providers: movieId === 'retry' ? syncResults.get('partial').slice(1) : syncResults.get(movieId),

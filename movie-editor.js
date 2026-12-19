@@ -529,6 +529,9 @@ export function createMovieEditorController(context = {}) {
 
   function fillMovieFormForEdit(movie = {}) {
     const elements = getElements();
+    if (elements.secondPosterNotRequiredInput) {
+      elements.secondPosterNotRequiredInput.checked = movie.second_poster_not_required === true;
+    }
 
     setMovieFormInputValue(elements.titleInput, movie.title, 'titleInput');
     setMovieFormInputValue(elements.originalTitleInput, movie.original_title, 'originalTitleInput');
@@ -625,6 +628,9 @@ export function createMovieEditorController(context = {}) {
     if (elements.posterFileInput) {
       elements.posterFileInput.disabled = isSubmitting;
     }
+    if (elements.secondPosterNotRequiredInput) {
+      elements.secondPosterNotRequiredInput.disabled = isSubmitting;
+    }
 
     elements.moviePosterImagesList?.querySelectorAll('button').forEach(button => {
       button.disabled = isSubmitting || button.disabled;
@@ -664,6 +670,7 @@ export function createMovieEditorController(context = {}) {
       originalTitle: getInputValue(elements.originalTitleInput),
       year: getInputValue(elements.yearInput),
       releaseMonth: getInputValue(elements.releaseMonthInput),
+      secondPosterNotRequired: elements.secondPosterNotRequiredInput?.checked === true,
       releaseYear: getInputValue(elements.releaseYearInput),
       sortOrder: getInputValue(elements.sortOrderInput),
       runtimeMinutes: parseRuntimeMinutesFormValue(elements.runtimeMinutesInput?.value || ''),
@@ -726,6 +733,7 @@ export function createMovieEditorController(context = {}) {
       search_aliases: draft.searchAliases,
       rating: 0,
       poster_url: finalPosterUrl,
+      second_poster_not_required: draft.secondPosterNotRequired,
       kinopoisk_url: draft.kinopoiskUrl || null,
       imdb_url: draft.imdbUrl || null,
       letterboxd_url: draft.letterboxdUrl || null,
@@ -814,6 +822,9 @@ export function createMovieEditorController(context = {}) {
     if (finalPosterUrl !== (existingMovie.poster_url ?? null)) {
       changedFields.poster_url = finalPosterUrl;
     }
+    if (draft.secondPosterNotRequired !== (existingMovie.second_poster_not_required === true)) {
+      changedFields.second_poster_not_required = draft.secondPosterNotRequired;
+    }
 
     if ((draft.kinopoiskUrl || null) !== (existingMovie.kinopoisk_url ?? null)) {
       changedFields.kinopoisk_url = draft.kinopoiskUrl || null;
@@ -891,9 +902,11 @@ export function createMovieEditorController(context = {}) {
     const existingDirectorNames = existingLinkedDirectorNames.length
       ? existingLinkedDirectorNames
       : parseLineOrCommaSeparatedValues(existingMovie?.director || '');
+    // A partial editor read does not prove that the director links are missing.
+    const posterRequirementChanged = draft.secondPosterNotRequired !== (existingMovie.second_poster_not_required === true);
     const shouldRefreshDirectorLinks = (
       (draft?.directorNames || []).length > 0 &&
-      (!existingDirectorLinksKnown || existingLinkedDirectorNames.length === 0)
+      (existingDirectorLinksKnown ? existingLinkedDirectorNames.length === 0 : !posterRequirementChanged)
     );
     const existingProduction = normalizeTextArrayField(existingMovie?.production);
     const existingDistribution = normalizeTextArrayField(existingMovie?.distribution);

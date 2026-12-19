@@ -62,6 +62,7 @@ assert.equal(calls[0].args.p_movie_id, calls[1].args.p_movie_id, 'Ambiguous crea
 assert.equal(result.insertedMovie.id, calls[0].args.p_movie_id);
 assert.deepEqual(calls[0].args.p_relations.genres, []);
 assert.deepEqual(calls[0].args.p_relations.posters, []);
+assert.equal(calls[0].args.p_fields.second_poster_not_required, false);
 assert.deepEqual(postSaveEvents, ['mutation', 'commit', 'reset', 'close']);
 
 controller.resetMovieFormToCreateMode();
@@ -80,6 +81,23 @@ assert.equal(calls[0].args.p_create, false);
 assert.equal(calls[0].args.p_fields.title, 'Atomic fixture');
 assert.deepEqual(calls[0].args.p_relations.posters, []);
 assert.equal(update.updateSavePlan.hasAnyChanges, true);
+
+elements.directorInput = { value: 'Fixture Director' };
+for (const checked of [true, false]) {
+  calls.length = 0;
+  elements.secondPosterNotRequiredInput = { checked };
+  await controller.submitMovieUpdate({
+    ...options,
+    movieId: 'movie-fixture',
+    existingMovie: {
+      id: 'movie-fixture', title: 'Atomic fixture', slug: 'atomic-fixture', poster_url: 'primary',
+      director: 'Fixture Director', second_poster_not_required: !checked
+    }
+  });
+  assert.deepEqual(calls[0].args.p_fields, { second_poster_not_required: checked });
+  assert.deepEqual(calls[0].args.p_relations, {});
+}
+delete elements.directorInput;
 
 calls.length = 0;
 elements.countriesInput = { value: 'Japan\nCanada' };

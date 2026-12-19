@@ -152,7 +152,7 @@ export function createEditorPageController(context = {}) {
     fetchAdminMoviePosterImageRows,
     groupRowsByMovieId,
     isEmptyTextArrayLikeField,
-    getUniqueMoviePosterUrlCount,
+    needsSecondPoster,
     compareManualSimilarAuditMovies,
     getManualSimilarMovieLabel,
     buildMoviePageUrl,
@@ -189,7 +189,7 @@ export function createEditorPageController(context = {}) {
         key: 'poster',
         title: 'Один постер',
         label: 'Постеры',
-        description: 'В карточке есть только основной poster_url без дополнительных изображений.'
+        description: 'Фильмы, для которых нужен второй постер.'
       },
       {
         key: 'kinopoisk',
@@ -225,7 +225,7 @@ export function createEditorPageController(context = {}) {
       issueKeys.push('russianDistribution');
     }
 
-    if (String(movie?.poster_url || '').trim() && getUniqueMoviePosterUrlCount(movie, moviePosterRows) === 1) {
+    if (needsSecondPoster(movie, moviePosterRows)) {
       issueKeys.push('poster');
     }
 
