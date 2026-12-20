@@ -808,7 +808,7 @@ export function createMovieEditorController(context = {}) {
     );
 
     if (shouldRegenerateSlug) {
-      const nextSlug = await buildUniqueMovieSlug(draft.title, currentYearValue, existingMovie.slug);
+      const nextSlug = await buildUniqueMovieSlug(draft.title, currentYearValue, existingMovie.slug, existingMovie.id);
 
       if (nextSlug !== (existingMovie.slug ?? null)) {
         changedFields.slug = nextSlug;

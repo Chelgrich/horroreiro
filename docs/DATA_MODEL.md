@@ -25,6 +25,8 @@ Important editable fields include:
 - perceived tags/subgenres;
 - search aliases.
 
+The movie slug trigger permits a movie to reclaim its own historical slug. A different owner still causes a unique violation (23505). For an existing installation, replace the trigger function before deploying the owner-aware editor.
+
 Related movie data:
 
 - `movie_genres`

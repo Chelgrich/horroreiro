@@ -26,7 +26,11 @@ set search_path = ''
 as $$
 begin
   if new.slug is not null and (tg_op = 'INSERT' or new.slug is distinct from old.slug) then
-    insert into public.movie_slug_history (slug, movie_id) values (new.slug, new.id);
+    insert into public.movie_slug_history (slug, movie_id) values (new.slug, new.id)
+    on conflict (slug) do nothing;
+    if not found and not exists (select 1 from public.movie_slug_history where slug = new.slug and movie_id = new.id) then
+      raise exception 'Movie slug already reserved' using errcode = '23505';
+    end if;
   end if;
   return new;
 end;

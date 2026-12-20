@@ -3632,7 +3632,7 @@ function slugifyMovieValue(value) {
     .replace(/-{2,}/g, '-');
 }
 
-async function buildUniqueMovieSlug(title, year = null, currentSlug = null) {
+async function buildUniqueMovieSlug(title, year = null, currentSlug = null, movieId = null) {
   const normalizedYear = Number(year) || null;
   const baseSlug = slugifyMovieValue(title) || 'movie';
   const slugBaseWithYear = normalizedYear
@@ -3647,13 +3647,13 @@ async function buildUniqueMovieSlug(title, year = null, currentSlug = null) {
 
     const { data, error } = await supabaseClient
       .from('movie_slug_history')
-      .select('slug')
+      .select('movie_id')
       .eq('slug', slugCandidate)
       .limit(1);
 
     throwIfSupabaseError(error);
 
-    if (!data || data.length === 0) {
+    if (!data?.length || (movieId && data[0].movie_id === movieId)) {
       return slugCandidate;
     }
 

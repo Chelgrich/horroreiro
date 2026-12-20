@@ -1,5 +1,28 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createMovieEditorController } from '../movie-editor.js';
+
+const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+const slugFunctions = app.slice(app.indexOf('function transliterateForSlug('), app.indexOf('function isLocalDevRouteHost('));
+const registry = new Map([['film-2024', 'first'], ['film-2024-2', 'second']]);
+const buildSlug = Function('supabaseClient', 'throwIfSupabaseError', slugFunctions + '\nreturn buildUniqueMovieSlug;')({
+  from(table) {
+    assert.equal(table, 'movie_slug_history');
+    return this;
+  },
+  select(field) {
+    assert.equal(field, 'movie_id');
+    return this;
+  },
+  eq(field, slug) {
+    assert.equal(field, 'slug');
+    return { limit: () => ({ data: registry.has(slug) ? [{ movie_id: registry.get(slug) }] : [] }) };
+  }
+}, error => { if (error) throw error; });
+assert.equal(await buildSlug('Film', 2024, 'film-2025', 'first'), 'film-2024');
+assert.equal(await buildSlug('Film', 2024, 'other', 'second'), 'film-2024-2');
+assert.equal(await buildSlug('Film', 2024), 'film-2024-3');
+assert.equal(await buildSlug('Film', 2026), 'film-2026');
 
 const calls = [];
 const elements = { titleInput: { value: 'Atomic fixture' } };

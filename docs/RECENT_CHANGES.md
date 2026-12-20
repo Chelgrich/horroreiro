@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-20 — Reuse a movie's own URL
+
+- The editor checks the owner of a reserved URL when a movie's title or year changes. The database trigger accepts a return to the same movie's earlier URL and still blocks other owners. Creation continues to skip all reserved URLs.
+
 ## 2026-12-20 — Stricter admission of weak movie recommendations
 
 - New fallback recommendations must share two distinct subgenres and an additional genre or format. Comedy and anthology classifications must agree. Active fallback rows retain their place only while supported by provider evidence and the score floor. Manual includes and directed exclusions take precedence.
