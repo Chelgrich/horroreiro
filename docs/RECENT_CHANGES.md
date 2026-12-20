@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-20 — Local updates for auto-related review
+
+- Editor Center removes a directed pair after a successful exclusion or undo. These actions and provider sync refresh only diagnostics, retaining unchanged cards and the open panel. Late responses are ignored, and failed saves leave the pair available for retry.
+
 ## 2026-12-19 — Optional second poster
 
 - The movie form saves “Второй постер не требуется” with the movie. Editor Center and the completeness audit skip only the single-poster issue for marked movies. Unchecking restores the check. Poster files, gallery order and viewer preferences remain unchanged.

@@ -163,6 +163,8 @@ export function createEditorPageController(context = {}) {
   let currentEditorPageData = null;
   let editorLoadVersion = 0;
   const syncingAutoRelatedMovieIds = new Set();
+  const savingPairs = new Set();
+  let diagnosticsVersion = 0;
   let isSyncingAutoRelatedBatch = false;
 
   function getEditorCenterIssueConfigs() {
@@ -597,7 +599,7 @@ export function createEditorPageController(context = {}) {
         ${!canSync ? 'title="Синхронизация доступна только в Node/Yandex runtime."' : ''}
         ${isDisabled ? 'disabled' : ''}
       >
-        ${escapeHtml(isSyncing ? 'Синхронизируем...' : label)}
+        ${escapeHtml(label)}
       </button>
     `;
   }
@@ -623,7 +625,7 @@ export function createEditorPageController(context = {}) {
         ${!canSync ? 'title="Синхронизация доступна только в Node/Yandex runtime."' : ''}
         ${isDisabled ? 'disabled' : ''}
       >
-        ${escapeHtml(isSyncing ? 'Синхронизируем...' : 'Синхр. пару')}
+        Синхр. пару
       </button>
     `;
   }
@@ -632,6 +634,7 @@ export function createEditorPageController(context = {}) {
     const sourceMovieId = String(pair.source?.id || '').trim();
     const targetMovieId = String(pair.target?.id || '').trim();
     const overrideAction = String(pair.overrideAction || '').trim();
+    const pending = savingPairs.has(sourceMovieId + ':' + targetMovieId);
 
     if (!sourceMovieId || !targetMovieId) {
       return '';
@@ -643,6 +646,7 @@ export function createEditorPageController(context = {}) {
           type="button"
           class="secondary-button editor-page-auto-related-override-button"
           data-editor-action="auto-related-override-remove"
+          ${pending ? 'disabled' : ''}
           data-source-movie-id="${escapeHtml(sourceMovieId)}"
           data-target-movie-id="${escapeHtml(targetMovieId)}"
           title="Убрать directed-исключение для этой пары."
@@ -657,6 +661,7 @@ export function createEditorPageController(context = {}) {
         type="button"
         class="secondary-button editor-page-auto-related-override-button is-danger"
         data-editor-action="auto-related-override-hide"
+        ${pending ? 'disabled' : ''}
         data-source-movie-id="${escapeHtml(sourceMovieId)}"
         data-target-movie-id="${escapeHtml(targetMovieId)}"
         title="Исключить эту directed-пару из автопохожих."
@@ -680,7 +685,7 @@ export function createEditorPageController(context = {}) {
     ];
 
     return `
-      <article class="editor-page-auto-related-item">
+      <article class="editor-page-auto-related-item" data-review-key="${escapeHtml(item.id)}">
         <a class="editor-page-auto-related-item-link" href="${escapeHtml(item.path || '')}">
         <span class="editor-page-auto-related-title">${escapeHtml(item.label || '')}</span>
         <span class="editor-page-auto-related-meta">${escapeHtml(metaParts.join(' · '))}</span>
@@ -701,7 +706,7 @@ export function createEditorPageController(context = {}) {
     ].filter(Boolean);
 
     return `
-      <article class="editor-page-auto-related-pair">
+      <article class="editor-page-auto-related-pair" data-review-key="${escapeHtml(pair.source?.id + ':' + pair.target?.id)}">
         <div class="editor-page-auto-related-pair-links">
           <a href="${escapeHtml(pair.source?.path || '')}">${escapeHtml(pair.source?.label || '')}</a>
           <span>→</span>
@@ -788,7 +793,7 @@ export function createEditorPageController(context = {}) {
     const canBatchSyncWeakPairs = canRunProviderSync && weakPairMovieIds.length > 0;
 
     return `
-      <div>
+      <div data-editor-diagnostics-content>
         <div class="editor-page-section-header">
           <span>серверная диагностика materialized-связей</span>
           <div class="editor-page-auto-related-header-actions">
@@ -799,7 +804,7 @@ export function createEditorPageController(context = {}) {
               ${!canBatchSyncLowCoverage || isSyncingAutoRelatedBatch ? 'disabled' : ''}
               ${!canRunProviderSync ? 'title="Синхронизация доступна только в Node/Yandex runtime."' : ''}
             >
-              ${escapeHtml(isSyncingAutoRelatedBatch ? 'Синхронизируем...' : 'Синхр. на проверку')}
+              Синхр. на проверку
             </button>
             <button
               type="button"
@@ -808,7 +813,7 @@ export function createEditorPageController(context = {}) {
               ${!canBatchSyncWeakPairs || isSyncingAutoRelatedBatch ? 'disabled' : ''}
               ${!canRunProviderSync ? 'title="Синхронизация доступна только в Node/Yandex runtime."' : ''}
             >
-              ${escapeHtml(isSyncingAutoRelatedBatch ? 'Синхронизируем...' : 'Синхр. слабые пары')}
+              Синхр. слабые пары
             </button>
           </div>
         </div>
@@ -866,6 +871,80 @@ export function createEditorPageController(context = {}) {
         </div>
       </div>
     `;
+  }
+
+  // Keep the existing list and unchanged cards mounted, including focus and scroll anchors.
+  function patchReviewList(list, nextList) {
+    const cards = new Map(Array.from(list.children, card => [card.dataset.reviewKey, card]));
+    const incoming = Array.from(nextList.children);
+    const keys = new Set(incoming.map(card => card.dataset.reviewKey));
+    for (const [key, card] of cards) {
+      if (!keys.has(key)) card.remove();
+    }
+    incoming.forEach((next, index) => {
+      const current = cards.get(next.dataset.reviewKey);
+      if (current && !current.isEqualNode(next)) current.replaceWith(next);
+      const card = current?.parentElement === list ? current : next;
+      if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null);
+    });
+  }
+
+  function patchDiagnostics(data) {
+    const root = editorPage.querySelector('[data-editor-diagnostics-content]');
+    if (!root || !data || data.error) return;
+    const template = document.createElement('template');
+    template.innerHTML = renderEditorAutoRelatedDiagnostics(data);
+    const incoming = template.content.firstElementChild;
+    const columns = '.editor-page-auto-related-columns';
+    const list = '.editor-page-auto-related-list';
+    Array.from(incoming.children).forEach((next, index) => {
+      const current = root.children[index];
+      if (current.isEqualNode(next)) return;
+      if (!next.matches(columns)) {
+        current.replaceWith(next);
+        return;
+      }
+      Array.from(next.children).forEach((panel, i) => {
+        const content = current.children[i].lastElementChild;
+        const updated = panel.lastElementChild;
+        if (content.matches(list) && updated.matches(list)) patchReviewList(content, updated);
+        else if (!content.isEqualNode(updated)) content.replaceWith(updated);
+      });
+    });
+  }
+
+  async function refreshDiagnostics() {
+    const page = currentEditorPageData;
+    if (!page || !getIsAdmin()) return;
+    const version = ++diagnosticsVersion;
+    const session = captureSession();
+    const isCurrent = () => version === diagnosticsVersion && page === currentEditorPageData &&
+      session.isCurrent() && shouldUseAuthenticatedUi() && getIsAdmin();
+    try {
+      const result = await fetchAdminAutoRelatedDiagnostics();
+      if (!isCurrent()) return;
+      if (!result || result.error) throw new Error(result?.error || 'Нет данных');
+      patchDiagnostics(result);
+      page.autoRelatedDiagnostics = result;
+    } catch (error) {
+      if (isCurrent()) showAppMessage('Не удалось обновить диагностику автопохожих. Обновите сводку.', 'error', true);
+    }
+  }
+
+  function updateSyncButtons() {
+    const root = editorPage.querySelector('[data-editor-diagnostics-content]');
+    if (!root || !currentEditorPageData?.autoRelatedDiagnostics?.capabilities?.canRunProviderSync) return;
+    for (const button of root.querySelectorAll('[data-editor-action^="auto-related-sync"]')) {
+      const { movieId, sourceMovieId, targetMovieId, editorAction } = button.dataset;
+      const ids = [movieId, sourceMovieId, targetMovieId].filter(Boolean);
+      const busy = ids.length ? ids.some(isAutoRelatedMovieSyncing) : isSyncingAutoRelatedBatch;
+      if (!ids.length) {
+        const field = editorAction === 'auto-related-sync-weak-pairs' ? 'diagnosticPairs' : 'lowCoverageMovies';
+        button.disabled = busy || !currentEditorPageData.autoRelatedDiagnostics[field]?.length;
+      } else {
+        button.disabled = busy;
+      }
+    }
   }
 
   function renderEditorPage(data, { diagnosticsOpen = editorPage?.querySelector('[data-editor-diagnostics]')?.open } = {}) {
@@ -939,6 +1018,7 @@ export function createEditorPageController(context = {}) {
 
     syncEditorMfa?.();
     const loadVersion = ++editorLoadVersion;
+    ++diagnosticsVersion;
     if (!shouldUseAuthenticatedUi() || !getCurrentUser()?.id) {
       currentEditorPageData = null;
       renderEditorPageAuthGate();
@@ -1069,6 +1149,7 @@ export function createEditorPageController(context = {}) {
 
     if (action === 'auto-related-override-hide' || action === 'auto-related-override-remove') {
       void saveEditorAutoRelatedOverride({
+        button: actionButton,
         action: action === 'auto-related-override-hide' ? 'hide' : 'remove',
         movieId: actionButton.dataset.sourceMovieId,
         relatedMovieId: actionButton.dataset.targetMovieId
@@ -1087,10 +1168,7 @@ export function createEditorPageController(context = {}) {
     }
 
     syncingAutoRelatedMovieIds.add(normalizedMovieId);
-
-    if (currentEditorPageData) {
-      renderEditorPage(currentEditorPageData);
-    }
+    updateSyncButtons();
 
     try {
       const result = await syncAdminAutoRelatedMovie(normalizedMovieId);
@@ -1099,7 +1177,6 @@ export function createEditorPageController(context = {}) {
       const hasSuccess = result?.retriedFailedProviders || providers.some(provider => provider.status === 'success');
       const outcome = hasSuccess ? (failedProviders.length ? 'partial' : 'success') : 'error';
 
-      syncingAutoRelatedMovieIds.delete(normalizedMovieId);
       if (notify) {
         const failures = failedProviders.map(provider => {
           const label = getEditorAutoRelatedProviderLabel(provider.provider);
@@ -1118,10 +1195,6 @@ export function createEditorPageController(context = {}) {
         }
       }
 
-      if (refresh) {
-        await loadEditorPage();
-      }
-
       return outcome;
     } catch (error) {
       console.error('Ошибка синхронизации автопохожих:', error);
@@ -1129,17 +1202,11 @@ export function createEditorPageController(context = {}) {
         showAppMessage(`Не удалось синхронизировать автопохожие: ${error.message || 'смотри консоль F12.'}`, 'error', true);
       }
 
-      if (refresh && currentEditorPageData) {
-        renderEditorPage(currentEditorPageData);
-      }
-
       return null;
     } finally {
       syncingAutoRelatedMovieIds.delete(normalizedMovieId);
-
-      if (!refresh && currentEditorPageData) {
-        renderEditorPage(currentEditorPageData);
-      }
+      updateSyncButtons();
+      if (refresh) void refreshDiagnostics();
     }
   }
 
@@ -1159,10 +1226,7 @@ export function createEditorPageController(context = {}) {
     }
 
     isSyncingAutoRelatedBatch = true;
-
-    if (currentEditorPageData) {
-      renderEditorPage(currentEditorPageData);
-    }
+    updateSyncButtons();
 
     let successCount = 0;
     let partialCount = 0;
@@ -1184,10 +1248,10 @@ export function createEditorPageController(context = {}) {
       const errorCount = normalizedMovieIds.length - successCount - partialCount;
       const type = errorCount === normalizedMovieIds.length ? 'error' : errorCount || partialCount ? 'info' : 'success';
       showAppMessage(`${completeMessage}. Полностью — ${successCount} из ${normalizedMovieIds.length}, частично — ${partialCount}, ошибки — ${errorCount}.`, type, true);
-      isSyncingAutoRelatedBatch = false;
-      await loadEditorPage();
     } finally {
       isSyncingAutoRelatedBatch = false;
+      updateSyncButtons();
+      void refreshDiagnostics();
     }
   }
 
@@ -1207,25 +1271,48 @@ export function createEditorPageController(context = {}) {
   }
 
   async function saveEditorAutoRelatedOverride({
+    button,
     action,
     movieId,
     relatedMovieId
   } = {}) {
+    const key = movieId + ':' + relatedMovieId;
+    if (!currentEditorPageData || savingPairs.has(key)) return;
+    const page = currentEditorPageData;
+    const session = captureSession();
+    savingPairs.add(key);
+    button.disabled = true;
     try {
       await saveAdminAutoRelatedOverride({
         action,
         movieId,
         relatedMovieId
       });
-
-      showAppMessage(action === 'hide'
-        ? 'Пара исключена из автопохожих.'
-        : 'Исключение автопохожих снято.', 'success', true);
-      await loadEditorPage();
     } catch (error) {
+      if (page !== currentEditorPageData || !session.isCurrent() || !getIsAdmin()) return;
       console.error('Ошибка обновления override автопохожих:', error);
       showAppMessage(`Не удалось обновить правило автопохожих: ${error.message || 'смотри консоль F12.'}`, 'error', true);
+      return;
+    } finally {
+      savingPairs.delete(key);
+      button.disabled = false;
+      const root = editorPage.querySelector('[data-editor-diagnostics-content]');
+      for (const card of root?.querySelectorAll('[data-review-key]') || []) {
+        if (card.dataset.reviewKey === key) card.querySelector('.editor-page-auto-related-override-button')?.removeAttribute('disabled');
+      }
     }
+
+    if (page !== currentEditorPageData || !session.isCurrent() || !getIsAdmin()) return;
+    const data = page.autoRelatedDiagnostics;
+    const field = action === 'hide' ? 'diagnosticPairs' : 'hiddenPairs';
+    if (data?.[field]) {
+      data[field] = data[field].filter(pair => String(pair.source.id) !== movieId || String(pair.target.id) !== relatedMovieId);
+      patchDiagnostics(data);
+    }
+    showAppMessage(action === 'hide'
+      ? 'Пара исключена из автопохожих.'
+      : 'Исключение автопохожих снято.', 'success', true);
+    void refreshDiagnostics();
   }
 
   return {

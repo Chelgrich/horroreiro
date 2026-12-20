@@ -16,6 +16,7 @@ assert.equal(needsSecondPoster({}), false);
 globalThis.document = { title: '' };
 
 const diagnostics = [];
+const saves = [];
 const frames = [];
 const paintTasks = [];
 const syncMessages = [];
@@ -43,6 +44,7 @@ const editorPage = {
   querySelector(selector) {
     if (selector === '[data-editor-diagnostics]') return this.html?.includes('data-editor-diagnostics>') || diagnosticsBlock.open ? diagnosticsBlock : null;
     if (selector === '[data-editor-diagnostics] > summary') return this.querySelector('[data-editor-diagnostics]') ? diagnosticsToggle : null;
+    if (selector === '[data-editor-diagnostics-content]') return null;
     assert.equal(selector, '[data-editor-diagnostics-loading]');
     return this.html.includes('data-editor-diagnostics-loading') ? slot : null;
   }
@@ -62,6 +64,7 @@ const controller = createEditorPageController({
   fetchAdminMoviePosterImageRows: async () => [],
   needsSecondPoster,
   fetchAdminAutoRelatedDiagnostics: () => new Promise((resolve, reject) => diagnostics.push({ resolve, reject })),
+  saveAdminAutoRelatedOverride: request => new Promise((resolve, reject) => saves.push({ request, resolve, reject })),
   syncAdminAutoRelatedMovie: async movieId => ({
     providers: movieId === 'retry' ? syncResults.get('partial').slice(1) : syncResults.get(movieId),
     retriedFailedProviders: movieId === 'retry'
@@ -134,7 +137,10 @@ const warmLoad = controller.loadEditorPage();
 diagnosticsToggle.click({ currentTarget: diagnosticsToggle });
 diagnosticsBlock.open = true;
 assert.equal(diagnostics.length, 5, 'Opening a restored block starts diagnostics while the summary refreshes');
-diagnostics[4].resolve({ summary: { movies: 3 } });
+const pair = { source: { id: 'healthy' }, target: { id: 'partial' } };
+const reverse = { source: pair.target, target: pair.source };
+const review = { summary: { movies: 3 }, diagnosticPairs: [pair, reverse] };
+diagnostics[4].resolve(review);
 finishMovies([]);
 await warmLoad;
 await setImmediate();
@@ -147,6 +153,7 @@ async function clickSync(dataset) {
   return syncMessages.pop();
 }
 
+const beforeReview = pageWrites;
 const partialSync = await clickSync({ editorAction: 'auto-related-sync', movieId: 'partial' });
 assert.equal(partialSync.type, 'info');
 assert.match(partialSync.text, /частично/i);
@@ -158,9 +165,47 @@ const failedRetry = await clickSync({ editorAction: 'auto-related-sync', movieId
 assert.equal(failedRetry.type, 'info');
 assert.match(failedRetry.text, /Trakt \(HTTP 503\)/);
 
+const beforeBatch = diagnostics.length;
 const pairSync = await clickSync({ editorAction: 'auto-related-sync-pair', sourceMovieId: 'healthy', targetMovieId: 'partial' });
 assert.equal(pairSync.type, 'info');
 assert.match(pairSync.text, /1 из 2.*частично — 1.*ошибки — 0/i);
+
+assert.equal(diagnostics.length, beforeBatch + 1);
+const hideButton = { dataset: { editorAction: 'auto-related-override-hide', sourceMovieId: 'healthy', targetMovieId: 'partial' } };
+const clickOverride = button => controller.handleEditorPageClick({ target: { closest: () => button }, preventDefault() {} });
+clickOverride(hideButton);
+clickOverride(hideButton);
+assert.equal(saves.length, 1);
+assert.equal(hideButton.disabled, true);
+assert.equal(review.diagnosticPairs.length, 2);
+saves[0].resolve();
+await setImmediate();
+assert.deepEqual(review.diagnosticPairs, [reverse]);
+const hidden = { hiddenPairs: [pair] };
+diagnostics.at(-1).resolve(hidden);
+await setImmediate();
+diagnostics.at(-2).resolve({ hiddenPairs: [] });
+await setImmediate();
+const undoButton = { dataset: { ...hideButton.dataset, editorAction: 'auto-related-override-remove' } };
+clickOverride(undoButton);
+assert.equal(saves[1].request.action, 'remove');
+const logError = console.error;
+try {
+  console.error = () => {};
+  saves[1].reject(new Error('save failed'));
+  await setImmediate();
+} finally {
+  console.error = logError;
+}
+assert.equal(undoButton.disabled, false);
+assert.equal(syncMessages.pop().type, 'error');
+assert.deepEqual(hidden.hiddenPairs, [pair]);
+clickOverride(undoButton);
+saves[2].resolve();
+await setImmediate();
+assert.deepEqual(hidden.hiddenPairs, []);
+assert.equal(pageWrites, beforeReview, 'Review actions must leave the page mounted');
+assert.equal(diagnosticsBlock.open, true);
 
 const elements = new Map();
 function element(id) {
