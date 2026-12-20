@@ -1,5 +1,13 @@
 # Recent Changes
 
+## 2026-12-20 — Minimum automatic recommendation score
+
+- Both regular and fallback selection now require a combined RRF score of at least 0.030. Explicit includes and exclusions still take precedence. Provider evidence remains available for future scoring.
+
+## 2026-12-20 — Edit movies from Editor Center
+
+- Pencil buttons beside movie links in the priority, completeness and auto-related lists open the shared movie editor with a fresh full edit payload. Links keep their normal navigation. Saving reuses the scoped completeness refresh.
+
 ## 2026-12-20 — Local completeness updates after movie saves
 
 - Editor Center now reads the saved movie and its poster rows on a committed save in another tab or return from the back/forward cache. It updates the six issue lists, priority queue and counters in place, keeping the original link navigation and auto-related panel intact.

@@ -150,6 +150,7 @@ export function createEditorPageController(context = {}) {
     showAppMessage,
     fetchAdminCompletenessMovieRows,
     fetchAdminMovieCompleteness,
+    openMovieForEdit,
     dependencyStampsKey,
     readDependencyStamps,
     fetchAdminMoviePosterImageRows,
@@ -166,6 +167,7 @@ export function createEditorPageController(context = {}) {
   let currentEditorPageData = null;
   let editorLoadVersion = 0;
   let pendingSummary = null;
+  let openingMovie = false;
   const movieRequests = new Map();
   const syncingAutoRelatedMovieIds = new Set();
   const savingPairs = new Set();
@@ -377,16 +379,28 @@ export function createEditorPageController(context = {}) {
     return issueKeys.filter(issueKey => !EDITOR_CENTER_SUMMARY_EXCLUDED_ISSUE_KEYS.has(issueKey));
   }
 
+  function renderMovieEditButton(id, label) {
+    if (!id) return '';
+    return `
+      <button type="button" class="editor-page-edit-movie" data-editor-action="edit-movie"
+        data-movie-id="${escapeHtml(String(id))}" title="Редактировать фильм"
+        aria-label="Редактировать фильм ${escapeHtml(label || '')}"><span aria-hidden="true">✎</span></button>
+    `;
+  }
+
   function renderEditorMovieLink(movie, metaText = '') {
     const movieLabel = getManualSimilarMovieLabel(movie);
     const movieUrl = buildMoviePageUrl(movie);
     const path = buildMovieCanonicalPath(movie);
 
     return `
-      <a class="editor-page-movie-link" data-review-key="${escapeHtml(String(movie.id))}" href="${escapeHtml(movieUrl)}">
-        <span class="editor-page-movie-title">${escapeHtml(movieLabel)}</span>
-        <span class="editor-page-movie-meta">${escapeHtml(metaText || path)}</span>
-      </a>
+      <div class="editor-page-movie-row" data-review-key="${escapeHtml(String(movie.id))}">
+        <a class="editor-page-movie-link" href="${escapeHtml(movieUrl)}">
+          <span class="editor-page-movie-title">${escapeHtml(movieLabel)}</span>
+          <span class="editor-page-movie-meta">${escapeHtml(metaText || path)}</span>
+        </a>
+        ${renderMovieEditButton(movie.id, movieLabel)}
+      </div>
     `;
   }
 
@@ -698,6 +712,7 @@ export function createEditorPageController(context = {}) {
         ${renderEditorAutoRelatedProviderPills(item.providers)}
         ${item.syncError ? `<span class="editor-page-auto-related-error">${escapeHtml(item.syncError)}</span>` : ''}
         </a>
+        ${renderMovieEditButton(item.id, item.label)}
         ${renderEditorAutoRelatedSyncButton(item.id, syncLabel, { canSync })}
       </article>
     `;
@@ -715,8 +730,10 @@ export function createEditorPageController(context = {}) {
       <article class="editor-page-auto-related-pair" data-review-key="${escapeHtml(pair.source?.id + ':' + pair.target?.id)}">
         <div class="editor-page-auto-related-pair-links">
           <a href="${escapeHtml(pair.source?.path || '')}">${escapeHtml(pair.source?.label || '')}</a>
+          ${renderMovieEditButton(pair.source?.id, pair.source?.label)}
           <span>→</span>
           <a href="${escapeHtml(pair.target?.path || '')}">${escapeHtml(pair.target?.label || '')}</a>
+          ${renderMovieEditButton(pair.target?.id, pair.target?.label)}
         </div>
         <div class="editor-page-auto-related-pair-meta">
           ${metaItems.map(item => `<span>${escapeHtml(item)}</span>`).join('')}
@@ -1194,6 +1211,23 @@ export function createEditorPageController(context = {}) {
     });
   }
 
+  async function editMovie(button) {
+    if (openingMovie || !getIsAdmin() || !shouldUseAuthenticatedUi()) return;
+    openingMovie = true;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+      await openMovieForEdit(button.dataset.movieId);
+    } catch (error) {
+      console.error('Ошибка открытия фильма:', error);
+      showAppMessage('Не удалось открыть фильм для редактирования. Попробуйте ещё раз.', 'error', true);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      openingMovie = false;
+    }
+  }
+
   function handleEditorPageClick(event) {
     const actionButton = event.target?.closest?.('[data-editor-action]');
 
@@ -1204,6 +1238,11 @@ export function createEditorPageController(context = {}) {
     const action = String(actionButton.dataset.editorAction || '').trim();
 
     event.preventDefault();
+
+    if (action === 'edit-movie') {
+      void editMovie(actionButton);
+      return true;
+    }
 
     if (action === 'login') {
       openAuthModal();

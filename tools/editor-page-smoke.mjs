@@ -17,6 +17,7 @@ globalThis.document = { title: '' };
 
 const diagnostics = [];
 const saves = [];
+const edits = [];
 const frames = [];
 const paintTasks = [];
 const syncMessages = [];
@@ -65,6 +66,7 @@ const controller = createEditorPageController({
   needsSecondPoster,
   fetchAdminAutoRelatedDiagnostics: () => new Promise((resolve, reject) => diagnostics.push({ resolve, reject })),
   saveAdminAutoRelatedOverride: request => new Promise((resolve, reject) => saves.push({ request, resolve, reject })),
+  openMovieForEdit: id => new Promise(resolve => edits.push({ id, resolve })),
   syncAdminAutoRelatedMovie: async movieId => ({
     providers: movieId === 'retry' ? syncResults.get('partial').slice(1) : syncResults.get(movieId),
     retriedFailedProviders: movieId === 'retry'
@@ -154,6 +156,22 @@ async function clickSync(dataset) {
 }
 
 const beforeReview = pageWrites;
+assert.match(slot.outerHTML, /data-editor-action="edit-movie"\s+data-movie-id="healthy"/);
+assert.match(slot.outerHTML, /data-editor-action="edit-movie"\s+data-movie-id="partial"/);
+const pencil = {
+  dataset: { editorAction: 'edit-movie', movieId: 'partial' },
+  setAttribute() {}, removeAttribute() {}
+};
+const editEvent = { target: { closest: () => pencil }, preventDefault() {} };
+assert(controller.handleEditorPageClick(editEvent));
+controller.handleEditorPageClick(editEvent);
+assert.equal(pencil.disabled, true);
+assert.deepEqual(edits.map(edit => edit.id), ['partial']);
+edits[0].resolve();
+await setImmediate();
+assert.equal(pencil.disabled, false);
+assert.equal(controller.handleEditorPageClick({ target: { closest: () => null } }), false);
+assert.equal(pageWrites, beforeReview);
 const partialSync = await clickSync({ editorAction: 'auto-related-sync', movieId: 'partial' });
 assert.equal(partialSync.type, 'info');
 assert.match(partialSync.text, /частично/i);

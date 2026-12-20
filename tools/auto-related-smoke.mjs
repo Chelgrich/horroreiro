@@ -448,7 +448,22 @@ function checkRelatedScoring() {
   assert.equal(mergedEvidence.some(row => row.target_movie_id === 'old-target'), false);
   assert.equal(scored[0].related_movie_id, 'direct-target');
   assert.equal(scored[0].confidence, 'strong');
-  assert(scored.some(row => row.related_movie_id === 'reverse-target'));
+  assert(!scored.some(row => row.related_movie_id === 'reverse-target'));
+
+  const signal = (id, rank, provider = 'tmdb_recommendations') => ({
+    source_movie_id: 'source', target_movie_id: id, provider, provider_rank: rank
+  });
+  const evidenceRows = [signal('keep', 13), signal('drop', 14), signal('combined', 20),
+    signal('combined', 21, 'trakt_related')];
+  for (const minRelated of [1, 4]) {
+    const result = scoreRelatedMovies({ sourceMovieId: 'source', evidenceRows, config: { minRelated } });
+    assert.deepEqual(result.map(row => row.related_movie_id), ['combined', 'keep']);
+    assert.deepEqual(result.map(row => row.position), [0, 1]);
+  }
+  const boundary = scoreRelatedMovies({
+    sourceMovieId: 'source', config: { tmdbWeight: 0.9 }, evidenceRows: [signal('exact', 10)]
+  });
+  assert.equal(boundary[0].score, 0.03);
 
   const overridden = scoreRelatedMovies({
     config: readAutoRelatedConfig({

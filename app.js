@@ -1208,6 +1208,18 @@ function getEditorPageControllerContext(syncEditorMfa, adminTools) {
     showAppMessage,
     fetchAdminCompletenessMovieRows: adminTools.fetchAdminCompletenessMovieRows,
     fetchAdminMovieCompleteness: adminTools.fetchAdminMovieCompleteness,
+    openMovieForEdit: async movieId => {
+      const session = getAuthSessionController().captureSession();
+      const [movie] = await Promise.all([
+        fetchMovieById(movieId, MOVIE_EDITOR_SELECT),
+        ensureMovieEditorStylesheetLoaded(),
+        ensureMovieEditorControllerLoaded(),
+        ensureCustomSelectToolsLoaded()
+      ]);
+      if (!session.isCurrent() || !isAdmin) return;
+      if (!movie || !ensureMovieModalMounted()) throw new Error('Movie editor unavailable');
+      await fillFormForEdit(movie);
+    },
     dependencyStampsKey: DATA_DEPENDENCY_STAMPS_KEY,
     readDependencyStamps: getRawLocalDataDependencyStamps,
     fetchAdminMoviePosterImageRows: adminTools.fetchAdminMoviePosterImageRows,

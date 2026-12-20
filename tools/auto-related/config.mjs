@@ -17,6 +17,7 @@ export const DEFAULT_AUTO_RELATED_CONFIG = Object.freeze({
   traktWeight: 1,
   tmdbWeight: 1,
   reverseWeight: 0.6,
+  minScore: 0.03,
   maxRelated: 8,
   minRelated: 4,
   directRankCutoff: 25,

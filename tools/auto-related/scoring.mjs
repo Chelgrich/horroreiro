@@ -111,13 +111,14 @@ function buildCandidates(sourceMovieId, evidenceRows, config, cutoffs) {
   return candidates;
 }
 
-function sortCandidates(candidates, maxRelated) {
+function sortCandidates(candidates, maxRelated, minScore) {
   return [...candidates.values()]
     .map(candidate => ({
       confidence: getConfidence(candidate),
       related_movie_id: candidate.related_movie_id,
       score: Number(candidate.score.toFixed(8))
     }))
+    .filter(candidate => candidate.score >= minScore)
     .sort((firstCandidate, secondCandidate) =>
       secondCandidate.score - firstCandidate.score ||
       String(firstCandidate.related_movie_id).localeCompare(String(secondCandidate.related_movie_id))
@@ -249,7 +250,7 @@ export function scoreRelatedMovies(options = {}) {
   if (strictCandidates.size >= minRelated) {
     return applyRecommendationOverrides(
       sourceMovieId,
-      sortCandidates(strictCandidates, maxRelated),
+      sortCandidates(strictCandidates, maxRelated, config.minScore),
       options.overrides || [],
       maxRelated
     );
@@ -262,7 +263,7 @@ export function scoreRelatedMovies(options = {}) {
 
   return applyRecommendationOverrides(
     sourceMovieId,
-    sortCandidates(fallbackCandidates, maxRelated),
+    sortCandidates(fallbackCandidates, maxRelated, config.minScore),
     options.overrides || [],
     maxRelated
   );
