@@ -207,6 +207,42 @@ assert.deepEqual(hidden.hiddenPairs, []);
 assert.equal(pageWrites, beforeReview, 'Review actions must leave the page mounted');
 assert.equal(diagnosticsBlock.open, true);
 
+// A saved movie in a different tab or a restored history entry needs only a scoped read.
+const events = {};
+window.addEventListener = (name, handler) => { events[name] = handler; };
+let stamps = '{}';
+const requested = [];
+const savedController = createEditorPageController({
+  editorPage, getCurrentUser: () => user, getIsAdmin: () => Boolean(user),
+  shouldUseAuthenticatedUi: () => Boolean(user), hasWarmStartedPageDom: () => true,
+  captureSession: () => ({ isCurrent: () => Boolean(user) }), escapeHtml: String,
+  restoreSession: async () => {}, trackEmailConfirmedLoginIfNeeded() {}, bindSharedAuthStateListener() {},
+  dependencyStampsKey: 'stamps', readDependencyStamps: () => stamps,
+  fetchAdminCompletenessMovieRows: async () => [], fetchAdminMoviePosterImageRows: async () => [],
+  groupRowsByMovieId: () => new Map(),
+  fetchAdminMovieCompleteness: id => new Promise(resolve => requested.push({ id, resolve })),
+  showAppMessage: () => assert.fail('Outdated responses must be ignored')
+});
+await savedController.initEditorPage();
+const initialWrites = pageWrites;
+stamps = JSON.stringify({ 'movie:42': 'a:movie-save:42:x', 'profile-taste': 'a:movie-save:42:x' });
+events.storage({ key: 'other', newValue: stamps });
+assert.equal(requested.length, 0);
+events.storage({ key: 'stamps', newValue: stamps });
+events.pageshow({ persisted: true });
+assert.deepEqual(requested.map(item => item.id), ['42']);
+stamps = JSON.stringify({ 'movie:42': 'b:movie-update:42:y', 'movie:43': 'b:movie-save:43:z' });
+events.pageshow({ persisted: true });
+assert.deepEqual(requested.map(item => item.id), ['42', '42', '43']);
+requested[0].resolve(null);
+await setImmediate();
+user = null;
+requested[1].resolve(null);
+requested[2].resolve(null);
+await setImmediate();
+assert.equal(pageWrites, initialWrites);
+user = { id: 'editor' };
+
 const elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, { hidden: true, events: {}, focus() {},

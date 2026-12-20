@@ -149,6 +149,9 @@ export function createEditorPageController(context = {}) {
     syncAdminAutoRelatedMovie,
     showAppMessage,
     fetchAdminCompletenessMovieRows,
+    fetchAdminMovieCompleteness,
+    dependencyStampsKey,
+    readDependencyStamps,
     fetchAdminMoviePosterImageRows,
     groupRowsByMovieId,
     isEmptyTextArrayLikeField,
@@ -162,6 +165,8 @@ export function createEditorPageController(context = {}) {
   } = context;
   let currentEditorPageData = null;
   let editorLoadVersion = 0;
+  let pendingSummary = null;
+  const movieRequests = new Map();
   const syncingAutoRelatedMovieIds = new Set();
   const savingPairs = new Set();
   let diagnosticsVersion = 0;
@@ -276,6 +281,7 @@ export function createEditorPageController(context = {}) {
     });
 
     return {
+      movies, posterRows,
       moviesCount: sortedMovies.length,
       updatedAt: new Date(),
       issues: issueConfigs.map(config => issueMap.get(config.key)),
@@ -377,7 +383,7 @@ export function createEditorPageController(context = {}) {
     const path = buildMovieCanonicalPath(movie);
 
     return `
-      <a class="editor-page-movie-link" href="${escapeHtml(movieUrl)}">
+      <a class="editor-page-movie-link" data-review-key="${escapeHtml(String(movie.id))}" href="${escapeHtml(movieUrl)}">
         <span class="editor-page-movie-title">${escapeHtml(movieLabel)}</span>
         <span class="editor-page-movie-meta">${escapeHtml(metaText || path)}</span>
       </a>
@@ -947,30 +953,12 @@ export function createEditorPageController(context = {}) {
     }
   }
 
-  function renderEditorPage(data, { diagnosticsOpen = editorPage?.querySelector('[data-editor-diagnostics]')?.open } = {}) {
-    if (!editorPage) {
-      return;
-    }
-
+  function renderCompleteness(data) {
     const summaryIssues = data.issues.filter(issue => !EDITOR_CENTER_SUMMARY_EXCLUDED_ISSUE_KEYS.has(issue.key));
     const totalIssueCount = summaryIssues.reduce((sum, issue) => sum + issue.movies.length, 0);
     const multiIssueCount = data.movieIssueEntries.filter(entry => getEditorSummaryIssueKeys(entry.issueKeys).length > 1).length;
 
-    document.title = 'Центр редактора — Хоррорейро';
-    currentEditorPageData = data;
-    editorPage.innerHTML = `
-      <section class="editor-page-toolbar" aria-label="Действия редактора">
-        <div>
-          <p class="editor-page-kicker">Сводка обновлена в ${escapeHtml(formatEditorPageUpdatedAt(data.updatedAt))}</p>
-          <p class="editor-page-toolbar-note">Быстрый контроль заполненности карточек перед крупными обновлениями.</p>
-        </div>
-        <div class="editor-page-toolbar-actions">
-          <button type="button" class="secondary-button" data-editor-action="refresh">Обновить</button>
-          <button type="button" class="secondary-button" data-editor-action="completeness-audit">Скачать аудит</button>
-          <button type="button" class="secondary-button" data-editor-action="database-export">Экспорт базы</button>
-        </div>
-      </section>
-
+    return `
       <section class="editor-page-summary-grid" aria-label="Сводка">
         <article class="editor-page-stat-card">
           <span>${escapeHtml(String(data.moviesCount))}</span>
@@ -1003,6 +991,115 @@ export function createEditorPageController(context = {}) {
           ${data.issues.map(renderEditorIssueCard).join('')}
         </div>
       </section>
+
+    `;
+  }
+
+  function patchCompleteness(data) {
+    const template = document.createElement('template');
+    template.innerHTML = renderCompleteness(data);
+    const summary = editorPage.querySelector('.editor-page-summary-grid');
+    const [stats, priority, issues] = template.content.children;
+    const current = summary.nextElementSibling;
+    const grid = editorPage.querySelector('.editor-page-issue-grid');
+    editorPage.querySelector('.editor-page-kicker').textContent = `Сводка обновлена в ${formatEditorPageUpdatedAt(data.updatedAt)}`;
+    if (!summary.isEqualNode(stats)) summary.replaceWith(stats);
+
+    function patchMovies(panel, next) {
+      const list = panel.lastElementChild;
+      const updated = next.lastElementChild;
+      if (list.isEqualNode(updated)) return;
+      if (list.matches('.editor-page-movie-list') && updated.matches('.editor-page-movie-list')) {
+        patchReviewList(list, updated);
+      } else {
+        list.replaceWith(updated);
+      }
+    }
+    patchMovies(current, priority);
+    Array.from(issues.querySelector('.editor-page-issue-grid').children).forEach((next, index) => {
+      const panel = grid.children[index];
+      if (panel.isEqualNode(next)) return;
+      panel.className = next.className;
+      panel.querySelector('h2 + span').textContent = next.querySelector('h2 + span').textContent;
+      patchMovies(panel, next);
+    });
+  }
+
+  async function refreshSavedMovie(id) {
+    if (!getIsAdmin() || !shouldUseAuthenticatedUi()) return;
+    const movieId = String(id);
+    const version = editorLoadVersion;
+    const session = captureSession();
+    const token = {};
+    movieRequests.set(movieId, token);
+    const isCurrent = () => movieRequests.get(movieId) === token && version === editorLoadVersion &&
+      session.isCurrent() && shouldUseAuthenticatedUi() && getIsAdmin();
+    try {
+      if (pendingSummary) await pendingSummary;
+      const page = currentEditorPageData;
+      if (!page || !isCurrent()) return;
+      const { movie, posters } = await fetchAdminMovieCompleteness(movieId);
+      if (!isCurrent() || page !== currentEditorPageData) return;
+      const next = buildEditorCenterData({
+        movies: [...page.movies.filter(row => String(row.id) !== movieId), movie],
+        posterRows: [...page.posterRows.filter(row => String(row.movie_id) !== movieId), ...posters]
+      });
+      patchCompleteness(next);
+      Object.assign(page, next);
+    } catch (error) {
+      if (isCurrent()) showAppMessage('Не удалось обновить карточку фильма. Обновите сводку.', 'error', true);
+    } finally {
+      if (movieRequests.get(movieId) === token) movieRequests.delete(movieId);
+    }
+  }
+
+  function watchMovieSaves() {
+    // A frozen back/forward-cache page can miss storage events while a movie is edited.
+    function parse(raw) {
+      try { return JSON.parse(raw) || {}; } catch { return {}; }
+    }
+    let previous = parse(readDependencyStamps());
+    function check(raw, restored = false) {
+      const stamps = parse(raw);
+      for (const [key, stamp] of Object.entries(stamps)) {
+        if (!key.startsWith('movie:') || previous[key] === stamp) continue;
+        const id = key.slice(6);
+        if (String(stamp).includes(':movie-save:' + id + ':') ||
+            (restored && String(stamp).includes(':movie-update:' + id + ':'))) {
+          void refreshSavedMovie(id);
+        }
+      }
+      previous = stamps;
+    }
+    window.addEventListener('storage', event => {
+      if (event.key === dependencyStampsKey) check(event.newValue);
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) check(readDependencyStamps(), true);
+    });
+  }
+
+  function renderEditorPage(data, { diagnosticsOpen = editorPage?.querySelector('[data-editor-diagnostics]')?.open } = {}) {
+    if (!editorPage) {
+      return;
+    }
+
+    document.title = 'Центр редактора — Хоррорейро';
+    currentEditorPageData = data;
+    editorPage.innerHTML = `
+      <section class="editor-page-toolbar" aria-label="Действия редактора">
+        <div>
+          <p class="editor-page-kicker">Сводка обновлена в ${escapeHtml(formatEditorPageUpdatedAt(data.updatedAt))}</p>
+          <p class="editor-page-toolbar-note">Быстрый контроль заполненности карточек перед крупными обновлениями.</p>
+        </div>
+        <div class="editor-page-toolbar-actions">
+          <button type="button" class="secondary-button" data-editor-action="refresh">Обновить</button>
+          <button type="button" class="secondary-button" data-editor-action="completeness-audit">Скачать аудит</button>
+          <button type="button" class="secondary-button" data-editor-action="database-export">Экспорт базы</button>
+        </div>
+      </section>
+
+      ${renderCompleteness(data)}
 
       <details class="editor-page-block editor-page-auto-related-block" data-editor-diagnostics${diagnosticsOpen ? ' open' : ''}>
         <summary><h2>Автопохожие</h2></summary>
@@ -1041,6 +1138,7 @@ export function createEditorPageController(context = {}) {
       shouldUseAuthenticatedUi() && getIsAdmin();
 
     const summary = fetchEditorCenterData();
+    pendingSummary = summary;
     let diagnosticsStarted = false;
     async function loadDiagnostics() {
       if (diagnosticsStarted || !isCurrent()) return;
@@ -1077,6 +1175,8 @@ export function createEditorPageController(context = {}) {
       if (!isCurrent()) return;
       console.error('Ошибка загрузки центра редактора:', error);
       renderEditorPageError();
+    } finally {
+      if (pendingSummary === summary) pendingSummary = null;
     }
   }
 
@@ -1084,6 +1184,7 @@ export function createEditorPageController(context = {}) {
     if (!hasWarmStartedPageDom()) {
       renderEditorPageLoading();
     }
+    watchMovieSaves();
     await restoreSession();
     trackEmailConfirmedLoginIfNeeded();
     await loadEditorPage();
@@ -1317,6 +1418,7 @@ export function createEditorPageController(context = {}) {
 
   return {
     initEditorPage,
+    refreshSavedMovie,
     loadEditorPage,
     syncEditorMfa,
     handleEditorPageClick

@@ -157,6 +157,15 @@ export function createAdminActionTools(context = {}) {
     ));
   }
 
+  async function fetchAdminMovieCompleteness(movieId) {
+    const [movie, posters] = await Promise.all([
+      supabaseClient.from('movies').select(ADMIN_COMPLETENESS_MOVIE_SELECT).eq('id', movieId).single(),
+      supabaseClient.from('movie_poster_images').select('movie_id,image_url').eq('movie_id', movieId)
+    ]);
+    if (movie.error || posters.error) throw movie.error || posters.error;
+    return { movie: movie.data, posters: posters.data };
+  }
+
   async function fetchAdminMoviePosterImageRows() {
     return fetchAllSupabaseRows(() => (
       supabaseClient
@@ -1007,6 +1016,7 @@ export function createAdminActionTools(context = {}) {
   return {
     compareManualSimilarAuditMovies,
     fetchAdminCompletenessMovieRows,
+    fetchAdminMovieCompleteness,
     fetchAdminMoviePosterImageRows,
     fetchAdminAutoRelatedDiagnostics,
     saveAdminAutoRelatedOverride,

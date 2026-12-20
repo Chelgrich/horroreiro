@@ -1207,6 +1207,9 @@ function getEditorPageControllerContext(syncEditorMfa, adminTools) {
     syncAdminAutoRelatedMovie: adminTools.syncAdminAutoRelatedMovie,
     showAppMessage,
     fetchAdminCompletenessMovieRows: adminTools.fetchAdminCompletenessMovieRows,
+    fetchAdminMovieCompleteness: adminTools.fetchAdminMovieCompleteness,
+    dependencyStampsKey: DATA_DEPENDENCY_STAMPS_KEY,
+    readDependencyStamps: getRawLocalDataDependencyStamps,
     fetchAdminMoviePosterImageRows: adminTools.fetchAdminMoviePosterImageRows,
     groupRowsByMovieId: adminTools.groupRowsByMovieId,
     isEmptyTextArrayLikeField: adminTools.isEmptyTextArrayLikeField,
@@ -12220,6 +12223,7 @@ async function deletePosterFileByUrl(publicUrl) {
 async function refreshMovieEditorCommittedData(movieId, savePlan) {
   invalidateMovieSelectRowsCache([movieId]);
   markLocalDataDependencyMutation([getDataDependencyMovieKey(movieId), 'profile-taste'], `movie-save:${movieId}`);
+  void editorPageController?.refreshSavedMovie(movieId);
   if (savePlan.posterImagesChanged) {
     moviePosterImagesByMovieId.delete(String(movieId));
     moviePosterImagesLoadedByMovieId.delete(String(movieId));

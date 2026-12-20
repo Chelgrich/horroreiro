@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-20 — Local completeness updates after movie saves
+
+- Editor Center now reads the saved movie and its poster rows on a committed save in another tab or return from the back/forward cache. It updates the six issue lists, priority queue and counters in place, keeping the original link navigation and auto-related panel intact.
+
 ## 2026-12-20 — Local updates for auto-related review
 
 - Editor Center removes a directed pair after a successful exclusion or undo. These actions and provider sync refresh only diagnostics, retaining unchanged cards and the open panel. Late responses are ignored, and failed saves leave the pair available for retry.
