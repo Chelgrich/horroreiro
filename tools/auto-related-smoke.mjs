@@ -12,7 +12,7 @@ import {
   matchRecommendationCandidates
 } from './auto-related/matching.mjs';
 import { getProviderRecommendations } from './auto-related/providers.mjs';
-import { mergeEvidenceRowsForScoring, scoreRelatedMovies } from './auto-related/scoring.mjs';
+import { createWeakPairCheck, mergeEvidenceRowsForScoring, scoreRelatedMovies } from './auto-related/scoring.mjs';
 import { SupabaseAutoRelatedAdapter } from './auto-related/supabase-adapter.mjs';
 import {
   formatAutoRelatedBatchSummary,
@@ -455,8 +455,31 @@ function checkRelatedScoring() {
   });
   const evidenceRows = [signal('keep', 13), signal('drop', 14), signal('combined', 20),
     signal('combined', 21, 'trakt_related')];
+  const profile = (id, names = ['Триллер'], formats = []) => ({
+    id, formats, tags_perceived: ['Нападение животных', 'Хоррор-выживание'],
+    movie_genres: ['Ужасы', ...names].map(name => ({ genres: { name } }))
+  });
+  const weakPairCheck = createWeakPairCheck([
+    profile('source'), profile('keep'), profile('drop'), profile('unrelated', []),
+    profile('comedy', ['Комедия', 'Триллер']), profile('anthology', ['Триллер'], ['Антология']),
+    { ...profile('one'), tags_perceived: ['Слэшер', 'Слэшер', 'Нападение животных'] },
+    profile('found', [], ['Найденная плёнка']), profile('found2', [], ['Найденная плёнка'])
+  ], [{ movie_id: 'source', related_movie_id: 'reviewed' }]);
+  assert(weakPairCheck('found', 'found2'));
+  for (const id of ['one', 'comedy', 'unrelated', 'anthology', 'unknown']) {
+    assert.equal(weakPairCheck('source', id), false);
+  }
+  assert(weakPairCheck('source', 'reviewed'));
+  assert(!weakPairCheck('reviewed', 'source'));
+  assert.deepEqual(scoreRelatedMovies({ sourceMovieId: 'source', weakPairCheck,
+    evidenceRows: [signal('one', 11), signal('reviewed', 14), signal('comedy', 12)] }), []);
+  assert.deepEqual(scoreRelatedMovies({ sourceMovieId: 'source', weakPairCheck,
+    evidenceRows: [signal('reviewed', 12)], overrides: [
+      { movie_id: 'source', related_movie_id: 'reviewed', action: 'hide' },
+      { movie_id: 'source', related_movie_id: 'one', action: 'include' }
+    ] }).map(row => row.related_movie_id), ['one']);
   for (const minRelated of [1, 4]) {
-    const result = scoreRelatedMovies({ sourceMovieId: 'source', evidenceRows, config: { minRelated } });
+    const result = scoreRelatedMovies({ sourceMovieId: 'source', evidenceRows, weakPairCheck, config: { minRelated } });
     assert.deepEqual(result.map(row => row.related_movie_id), ['combined', 'keep']);
     assert.deepEqual(result.map(row => row.position), [0, 1]);
   }

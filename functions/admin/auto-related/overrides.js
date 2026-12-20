@@ -1,6 +1,6 @@
 import { authorizeAdmin, adminAuthorizationMessage } from '../../_admin-authorization.js';
 import { readAutoRelatedConfig } from '../../../tools/auto-related/config.mjs';
-import { scoreRelatedMovies } from '../../../tools/auto-related/scoring.mjs';
+import { createWeakPairCheck, scoreRelatedMovies } from '../../../tools/auto-related/scoring.mjs';
 import { createSupabaseAutoRelatedAdapter } from '../../../tools/auto-related/supabase-adapter.mjs';
 
 const JSON_HEADERS = {
@@ -39,11 +39,18 @@ async function readRequestBody(request) {
 }
 
 async function materializeMovie(adapter, config, movieId) {
-  const [evidenceRows, overrides] = await Promise.all([
+  const [evidenceRows, overrides, activeWeakPairs] = await Promise.all([
     adapter.fetchRecommendationEvidenceForMovie(movieId),
-    adapter.fetchRecommendationOverridesForMovie(movieId)
+    adapter.fetchRecommendationOverridesForMovie(movieId),
+    adapter.fetchActiveWeakPairs(movieId)
   ]);
+  const ids = new Set([movieId]);
+  for (const row of evidenceRows) {
+    if (row.source_movie_id === movieId) ids.add(row.target_movie_id);
+  }
+  const movies = await adapter.fetchMovieMatchRows([...ids]);
   const relatedRows = scoreRelatedMovies({
+    weakPairCheck: createWeakPairCheck(movies, activeWeakPairs),
     config,
     evidenceRows,
     overrides,

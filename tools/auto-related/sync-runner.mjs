@@ -7,7 +7,7 @@ import {
   matchRecommendationCandidates
 } from './matching.mjs';
 import { createRecommendationProviders } from './providers.mjs';
-import { mergeEvidenceRowsForScoring, scoreRelatedMovies } from './scoring.mjs';
+import { createWeakPairCheck, mergeEvidenceRowsForScoring, scoreRelatedMovies } from './scoring.mjs';
 import { createSupabaseAutoRelatedAdapter } from './supabase-adapter.mjs';
 
 const PROVIDER_SYNC_FIELDS = Object.freeze({
@@ -140,7 +140,7 @@ function getTouchedMaterializationMovieIds(sourceMovieId, existingEvidenceRows =
   return [...touchedMovieIds];
 }
 
-async function materializeRelatedRowsForMovie(adapter, config, movieId) {
+async function materializeRelatedRowsForMovie(adapter, config, movieId, weakPairCheck) {
   const [evidenceRows, overrides] = await Promise.all([
     typeof adapter.fetchRecommendationEvidenceForMovie === 'function'
       ? adapter.fetchRecommendationEvidenceForMovie(movieId)
@@ -150,6 +150,7 @@ async function materializeRelatedRowsForMovie(adapter, config, movieId) {
       : []
   ]);
   const relatedRows = scoreRelatedMovies({
+    weakPairCheck,
     config,
     evidenceRows,
     overrides,
@@ -284,6 +285,7 @@ async function syncOneAutoRelatedMovieWithContext(context, options = {}) {
     config,
     force,
     matchIndex,
+    weakPairCheck: context.weakPairCheck,
     nowIso,
     previousSuccessAt: retriedFailedProviders ? previousState.recommendations_last_success_at : null,
     providers: providersToRun,
@@ -297,9 +299,10 @@ async function createAutoRelatedSyncContext(options = {}) {
   const config = options.config || readAutoRelatedConfig();
   const adapter = options.adapter || createSupabaseAutoRelatedAdapter(config);
   const providers = options.providers || createRecommendationProviders(config, options.providerOptions);
-  const [movieRows, syncStateRows] = await Promise.all([
+  const [movieRows, syncStateRows, activeWeakPairs] = await Promise.all([
     adapter.fetchMovieMatchRows(),
-    adapter.fetchRecommendationSyncStates()
+    adapter.fetchRecommendationSyncStates(),
+    adapter.fetchActiveWeakPairs?.()
   ]);
   const matchIndex = buildMovieMatchIndex(movieRows, syncStateRows);
 
@@ -307,6 +310,7 @@ async function createAutoRelatedSyncContext(options = {}) {
     adapter,
     config,
     matchIndex,
+    weakPairCheck: createWeakPairCheck(movieRows, activeWeakPairs),
     movieRows,
     providers,
     syncStateRows
@@ -384,6 +388,7 @@ async function syncResolvedAutoRelatedMovie(options = {}) {
     ? await adapter.fetchRecommendationOverridesForMovie(sourceMovie.id)
     : [];
   const relatedRows = scoreRelatedMovies({
+    weakPairCheck: options.weakPairCheck,
     config,
     evidenceRows: scoringEvidenceRows,
     overrides: sourceOverrides,
@@ -410,7 +415,8 @@ async function syncResolvedAutoRelatedMovie(options = {}) {
       touchedMaterializedRows.push(await materializeRelatedRowsForMovie(
         adapter,
         config,
-        touchedMovieId
+        touchedMovieId,
+        options.weakPairCheck
       ));
     }
   }
@@ -473,6 +479,7 @@ export async function syncAutoRelatedMoviesBatch(options = {}) {
         config: context.config,
         force,
         matchIndex: context.matchIndex,
+        weakPairCheck: context.weakPairCheck,
         nowIso: (options.now || new Date()).toISOString(),
         providers: context.providers,
         sourceMovie,

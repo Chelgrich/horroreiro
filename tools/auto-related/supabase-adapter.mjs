@@ -7,7 +7,10 @@ const DEFAULT_MOVIE_MATCH_SELECT = [
   'original_title',
   'year',
   'imdb_url',
-  'tmdb_url'
+  'tmdb_url',
+  'tags_perceived',
+  'formats',
+  'movie_genres(genres(name))'
 ].join(',');
 
 const DEFAULT_SYNC_STATE_SELECT = [
@@ -184,10 +187,20 @@ export class SupabaseAutoRelatedAdapter {
     return rows;
   }
 
-  async fetchMovieMatchRows() {
+  async fetchMovieMatchRows(movieIds) {
     return this.fetchAllRows('movies', {
+      ...(movieIds ? { id: 'in.(' + movieIds.join(',') + ')' } : {}),
       order: 'title.asc,id.asc',
       select: DEFAULT_MOVIE_MATCH_SELECT
+    });
+  }
+
+  async fetchActiveWeakPairs(movieId) {
+    return this.fetchAllRows('movie_related', {
+      ...(movieId ? { movie_id: 'eq.' + movieId } : {}),
+      confidence: 'eq.fallback',
+      select: 'movie_id,related_movie_id',
+      order: 'movie_id.asc,related_movie_id.asc'
     });
   }
 

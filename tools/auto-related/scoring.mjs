@@ -111,14 +111,37 @@ function buildCandidates(sourceMovieId, evidenceRows, config, cutoffs) {
   return candidates;
 }
 
-function sortCandidates(candidates, maxRelated, minScore) {
+// Existing weak rows have already passed editorial review or the admission
+// check. They still need fresh evidence and must meet the same score floor.
+export function createWeakPairCheck(movies, existing = []) {
+  const active = new Set(existing.map(row => row.movie_id + ':' + row.related_movie_id));
+  const profiles = new Map(movies.map(movie => [String(movie.id), {
+    tags: new Set(movie.tags_perceived || []),
+    formats: new Set(movie.formats || []),
+    genres: new Set((movie.movie_genres || []).map(row => row.genres?.name)
+      .filter(name => name && name !== 'Ужасы'))
+  }]));
+  const overlap = (left, right) => [...left].filter(value => right.has(value)).length;
+  return (sourceId, targetId) => {
+    if (active.has(sourceId + ':' + targetId)) return true;
+    const a = profiles.get(sourceId);
+    const b = profiles.get(targetId);
+    if (!a || !b || a.genres.has('Комедия') !== b.genres.has('Комедия') ||
+        a.formats.has('Антология') !== b.formats.has('Антология')) return false;
+    return overlap(a.tags, b.tags) >= 2 &&
+      (overlap(a.genres, b.genres) > 0 || overlap(a.formats, b.formats) > 0);
+  };
+}
+
+function sortCandidates(candidates, maxRelated, minScore, sourceId, weakPairCheck) {
   return [...candidates.values()]
     .map(candidate => ({
       confidence: getConfidence(candidate),
       related_movie_id: candidate.related_movie_id,
       score: Number(candidate.score.toFixed(8))
     }))
-    .filter(candidate => candidate.score >= minScore)
+    .filter(candidate => candidate.score >= minScore &&
+      (candidate.confidence !== 'fallback' || weakPairCheck?.(sourceId, candidate.related_movie_id)))
     .sort((firstCandidate, secondCandidate) =>
       secondCandidate.score - firstCandidate.score ||
       String(firstCandidate.related_movie_id).localeCompare(String(secondCandidate.related_movie_id))
@@ -250,7 +273,7 @@ export function scoreRelatedMovies(options = {}) {
   if (strictCandidates.size >= minRelated) {
     return applyRecommendationOverrides(
       sourceMovieId,
-      sortCandidates(strictCandidates, maxRelated, config.minScore),
+      sortCandidates(strictCandidates, maxRelated, config.minScore, sourceMovieId, options.weakPairCheck),
       options.overrides || [],
       maxRelated
     );
@@ -263,7 +286,7 @@ export function scoreRelatedMovies(options = {}) {
 
   return applyRecommendationOverrides(
     sourceMovieId,
-    sortCandidates(fallbackCandidates, maxRelated, config.minScore),
+    sortCandidates(fallbackCandidates, maxRelated, config.minScore, sourceMovieId, options.weakPairCheck),
     options.overrides || [],
     maxRelated
   );

@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-20 — Stricter admission of weak movie recommendations
+
+- New fallback recommendations must share two distinct subgenres and an additional genre or format. Comedy and anthology classifications must agree. Active fallback rows retain their place only while supported by provider evidence and the score floor. Manual includes and directed exclusions take precedence.
+
 ## 2026-12-20 — Minimum automatic recommendation score
 
 - Both regular and fallback selection now require a combined RRF score of at least 0.030. Explicit includes and exclusions still take precedence. Provider evidence remains available for future scoring.
