@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-23 — Remove the automatic catalog sort option
+
+- The catalog defaults to newest releases first, including in search results. Saved newest-first settings and existing catalog links resolve to the default sort.
+
 ## 2026-12-20 — Reuse a movie's own URL
 
 - The editor checks the owner of a reserved URL when a movie's title or year changes. The database trigger accepts a return to the same movie's earlier URL and still blocks other owners. Creation continues to skip all reserved URLs.

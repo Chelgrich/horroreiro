@@ -6344,10 +6344,12 @@ function readStoredCatalogState() {
     return null;
   }
 
-  return {
+  const state = {
     ...getDefaultCatalogState(),
     ...JSON.parse(rawCatalogState)
   };
+  if (state.sortMode === 'newest') state.sortMode = 'default';
+  return state;
 }
 
 function setSelectValue(selectElement, value) {
@@ -14515,10 +14517,6 @@ function filterCatalogMovies(filterState, selectedSortMode) {
   if (sourceMovies === allMovies) {
     sortMovies(filteredMovies, selectedSortMode);
   }
-  if (context.matchSearch && selectedSortMode === 'default' && viewMode?.value !== 'releases') {
-    filteredMovies.sort((a, b) => context.matchSearch(a).rank - context.matchSearch(b).rank);
-  }
-
   return filteredMovies;
 }
 

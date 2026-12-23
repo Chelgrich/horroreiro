@@ -17,7 +17,8 @@
           sessionStorage.getItem('horroreiro_catalog_dom_snapshot')) return false;
       const { page = 1, sortMode = 'default', viewMode = 'list', ...filters } =
         JSON.parse(localStorage.getItem('horroreiro_catalog_state') || '{}');
-      return page === 1 && sortMode === 'default' && viewMode === 'list' && !Object.values(filters).some(Boolean);
+      return page === 1 && (sortMode === 'default' || sortMode === 'newest') &&
+        viewMode === 'list' && !Object.values(filters).some(Boolean);
     } catch {
       return false;
     }
