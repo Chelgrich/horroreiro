@@ -1,5 +1,9 @@
 # Recent Changes
 
+## 2026-12-23 — Match typos only against words of at least four characters
+
+- Short names such as `Сан` no longer match `сант` through typo correction. Exact matches, prefixes, aliases and keyboard-layout correction still work.
+
 ## 2026-12-23 — Remove the automatic catalog sort option
 
 - The catalog defaults to newest releases first, including in search results. Saved newest-first settings and existing catalog links resolve to the default sort.

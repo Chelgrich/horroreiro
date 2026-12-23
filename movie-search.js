@@ -52,7 +52,7 @@ function makeTermScorer(term) {
     if (word === term) score = 0;
     else if (term.length >= 3 && word.startsWith(term)) score = 1;
     else if (term.length >= 4 && word.includes(term)) score = 2;
-    else if (allowTypo && isOneEditAway(term, word)) score = 3;
+    else if (allowTypo && word.length >= 4 && isOneEditAway(term, word)) score = 3;
     cache.set(word, score);
     return score;
   };
